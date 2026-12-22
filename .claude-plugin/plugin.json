@@ -1,7 +1,7 @@
 {
   "name": "quick-xml-rattle",
   "version": "0.1.0",
-  "description": "Use the Rattle XML event reader, namespace resolver and raw writer.",
+  "description": "Read XML pull events, track namespace scopes, inspect attributes and write bounded XML with Rattle.",
   "author": {"name": "jiayaoqijia"},
   "license": "GPL-3.0-only"
 }
