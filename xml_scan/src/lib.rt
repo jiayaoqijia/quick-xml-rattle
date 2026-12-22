@@ -39,6 +39,9 @@ fn update(mode: u8, q: u8, b: u8) -> u8
 pub fn find(xs: &[u8], mode: u8) -> usize
     ensures exact { result ≡ specs.find xs.now mode }
     ensures bound { result ≤ length xs.now }
+    ensures stable {
+        (suffix : specs.Bytes) → result < length xs.now → specs.find (xs.now ++ suffix) mode ≡ result
+    }
 {
     let mut i = 0usize;
     let mut q = 0u8;

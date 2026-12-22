@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+use xml_attr::{attribute, name, qname, skip};
+
+/// Three outcomes mirror NsReader. UNKNOWN carries a prefix, BOUND a URI.
+pub const UNBOUND: u8 = 0;
+pub const BOUND: u8 = 1;
+pub const UNKNOWN: u8 = 2;
+pub const DEFAULT_MAX_NAMESPACE_BINDINGS: usize = 128;
+
+pub fn resolve(stack: &[Vec<u8>], tag: &[u8], key: &[u8], attr: bool) -> (u8, Vec<u8>)
+    ensures exact { result ≡ specs.resolve stack.now tag.now key.now attr }
+    ensures status { result.0 ≤ 2 }
+{
+    if let Some(uri) = xml_ns::resolve(stack, tag, key, attr) { return (BOUND, uri); }
+    let prefix = qname(key).0;
+    let mut out = Vec::new();
+    if prefix.is_empty() { return (UNBOUND, out); }
+    out.extend_from_slice(prefix);
+    (UNKNOWN, out)
+}
+
+pub fn element(stack: &[Vec<u8>], kind: u8, raw: &[u8]) -> (u8, Vec<u8>)
+    ensures exact { result ≡ specs.element stack.now kind raw.now }
+    ensures status { result.0 ≤ 2 }
+{
+    if kind == 1 || kind == 3 { return resolve(stack, raw, name(raw).0, false); }
+    if kind == 2 { return resolve(stack, &[], raw, false); }
+    (UNBOUND, Vec::new())
+}
+
+fn shape(key: &[u8]) -> bool
+    ensures { result ≡ specs.shape key.now }
+{
+    if key.is_empty() || key[0] == 58 { return false; }
+    let local = qname(key).1;
+    !local.is_empty() && xml_scan::find(local, 9) == local.len()
+}
+
+fn charge(key: &[u8], value: &[u8], left: usize) -> Option<usize>
+    ensures exact { result ≡ specs.charge key.now value.now left }
+    ensures bound { (n : _) → result ≡ Some n → n ≤ left }
+{
+    let (prefix, local) = qname(key);
+    if prefix != b"xmlns" && key != b"xmlns" { return Some(left); }
+    let xml = value == b"http://www.w3.org/XML/1998/namespace";
+    if prefix == b"xmlns" {
+        if local == b"xmlns" { return None; }
+        if local == b"xml" { return if xml { Some(left) } else { None }; }
+    }
+    if left == 0 || xml || value == b"http://www.w3.org/2000/xmlns/" { return None; }
+    Some(left - 1)
+}
+
+fn duplicate(xs: &[u8], key: &[u8]) -> bool
+    ensures { result ≡ specs.duplicate xs.now xs.now key.now }
+{
+    let mut rest = xs;
+    for &fuel in xs {
+        match attribute(rest) {
+            None => return false,
+            Some((k, _, next)) => {
+                if k == key { return true; }
+                rest = next;
+            }
+        }
+    }
+    false
+}
+
+/// Parse the whole list. Reject duplicate lexical keys, malformed values,
+/// broken QName separators and reserved namespace rebindings.
+pub fn validate(tag: &[u8], limit: usize) -> Option<usize>
+    ensures exact { result ≡ specs.validate tag.now limit }
+    ensures bound { (n : _) → result ≡ Some n → n ≤ limit }
+{
+    let (key, attrs) = name(tag);
+    if !shape(key) { return None; }
+    let mut rest = attrs;
+    let mut left = limit;
+    for &fuel in attrs {
+        if skip(rest).is_empty() { return Some(left); }
+        let (k, value, next) = attribute(rest)?;
+        if !shape(k) || xml_scan::find(value, 60) != value.len() || duplicate(next, k) { return None; }
+        left = charge(k, value, left)?;
+        rest = next;
+    }
+    if skip(rest).is_empty() { Some(left) } else { None }
+}

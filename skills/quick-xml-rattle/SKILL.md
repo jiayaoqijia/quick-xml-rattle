@@ -1,17 +1,15 @@
 ---
 name: quick-xml-rattle
-description: Use when processing raw XML events in Rattle with quick-xml-rattle, matching tag names, handling namespace scopes or testing arbitrary byte splits.
+description: Use for pulling and writing XML events in Rattle, handling namespace scopes, checking attributes and testing arbitrary byte splits.
 license: GPL-3.0-only
 ---
 
 # quick-xml-rattle
 
-Read README.md, SECURITY.md and SOUNDNESS.md in the local checkout before integrating. This private port is a byte-level profile with an unaudited compiler.
+Read README.md, SECURITY.md and SOUNDNESS.md before integrating. This private byte-level port is unaudited.
 
-Use an x86-64 Linux checkout of Rattle at 3237c1496. Point the consumer's module at the same Rattle location as the port. Add a local dependency on quick_xml_rattle and depend on `@quick_xml_rattle//quick_xml`.
-
-- Use `Reader::from_slice` for borrowed input. Stop at EOF or on None. Only complete START tags add stack entries. EMPTY leaves the parent scope intact.
-- Use `ChunkReader::read_chunk` for a caller-buffered stream. Keep the unread tail and append more bytes on NEED_MORE. Never retry with the same buffer. Set the final flag exactly at input exhaustion.
-- Use `name`, then consume `attribute` until the remaining suffix is whitespace. Resolve elements with the attribute flag false and attributes with it true, passing the current raw opening tag before the next read.
-- Writer accepts raw payloads. Validate names and escape untrusted values separately. Avoid untrusted DTDs. Apply resource limits externally.
-- Run both the pinned Rust comparison and the chunk tests after changes. Only a successful `bazel build` checks the contracts.
+- Depend on `//quick_xml`. Use `Reader::from_slice` for raw borrowed events or `ChunkReader::new` with caller-managed buffering.
+- Use `NsReader::new(budget, depth, bindings)` for checked scopes. Pass the complete unread window to `read_resolved`. Resolve attributes on the current START or EMPTY. Handle `UNKNOWN` explicitly. END has already resolved in its closing scope.
+- Consume exactly the returned byte count. Keep the full unread suffix on NEED_MORE. Append input, mark the final window, and stop on failure. Call `diagnose` once on the same arguments to classify an error.
+- Use `write_bounded` for trusted raw events. Use `write_text` or `escape` for new values. Drain the writer regularly. Limit total input, tag sizes, work and output separately.
+- Run the README's pinned oracle and chunk tests on Linux. Only a successful `bazel build` checks the contracts.

@@ -1,0 +1,17 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget, ◌≡◌, ◌≤◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.xml_scope.crate.given {𝓁} as ask
+use Rattle.xml_scope.specs as spec
+
+abbrev pub duplicate : ask.duplicate-given
+duplicate = record {
+    loop-fuel = λ now. spec.duplicate now.fuel-iterator now.rest.now now.key.now ≡
+        spec.duplicate now.xs.now now.xs.now now.key.now;
+}
+
+abbrev pub validate : ask.validate-given
+validate = record {
+    loop-fuel = λ now. (now.left ≤ now.limit) ×
+        (spec.check now.fuel-iterator now.rest.now now.left ≡ spec.validate now.tag.now now.limit);
+}

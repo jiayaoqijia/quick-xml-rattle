@@ -1,0 +1,12 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget, length, ◌≡◌, ◌≤◌, ◌++◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.xml_writer.crate.given {𝓁} as ask
+use Rattle.xml_writer.specs as spec
+
+abbrev pub escape : ask.escape-given
+escape = record {
+    loop-b = λ now.
+        (length now.out ≤ now.cap) ×
+        (now.out ++ spec.escaped now.b-iterator now.attr ≡ spec.escaped now.xs.now now.attr);
+}

@@ -96,6 +96,7 @@ pub fn event(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
     ensures exact { result ≡ specs.event xs.now }
     ensures bounds { (p : _) → result ≡ Some p → (p.1 ≤ p.2) × (p.2 ≤ p.3) × (p.3 ≤ length xs.now) }
     ensures progress { (p : _) → result ≡ Some p → 0 < length xs.now → 0 < p.3 }
+    ensures positive { (p : _) → result ≡ Some p → 0 < p.0 → 0 < p.3 }
     ensures kind { (p : _) → result ≡ Some p → p.0 ≤ 10 }
     ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → length xs.now ≡ 0 }
 {
@@ -113,4 +114,24 @@ pub fn event(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
     if kind == 10 { return doctype(xs); }
     if kind == 255 { return None; }
     tag(xs, kind == 2)
+}
+
+/// Classify lexical failures before asking a streaming caller for more.
+/// A completed bad tag or reference cannot be repaired with a suffix.
+/// The caller only uses this result when event returned None.
+pub fn incomplete(xs: &[u8]) -> bool
+    ensures exact { result ≡ specs.incomplete xs.now }
+{
+    let kind = prefix(xs);
+    if kind == 255 {
+        return starts(b"<!--", xs) || starts(b"<![CDATA[", xs) || starts(b"<!DOCTYPE", xs);
+    }
+    if kind == 9 {
+        let rest = xs.split_at(1).1;
+        return find(rest, 5) == rest.len();
+    }
+    if kind == 1 || kind == 2 || kind == 10 {
+        return find(xs, 1) == xs.len();
+    }
+    true
 }

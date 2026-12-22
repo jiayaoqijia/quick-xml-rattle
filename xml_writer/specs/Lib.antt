@@ -32,3 +32,27 @@ closing kind =
 abbrev pub render : ℕ → Bytes → Bytes
 render kind xs =
     cond (eqb kind 0 || ltb 10 kind) [] ((opening kind ++ xs) ++ closing kind)
+
+abbrev pub piece : ℕ → Bool → Bytes
+piece b attr =
+    cond (eqb b 38) [ 38, 97, 109, 112, 59 ]
+    (cond (eqb b 60) [ 38, 108, 116, 59 ]
+    (cond (eqb b 62) [ 38, 103, 116, 59 ]
+    (cond (eqb b 34) [ 38, 113, 117, 111, 116, 59 ]
+    (cond (eqb b 39) [ 38, 97, 112, 111, 115, 59 ]
+    (cond (eqb b 13) [ 38, 35, 49, 51, 59 ]
+    (cond (attr && eqb b 10) [ 38, 35, 49, 48, 59 ]
+    (cond (attr && eqb b 9) [ 38, 35, 57, 59 ] [ b ])))))))
+
+abbrev pub escaped : Bytes → Bool → Bytes
+escaped [] attr = []
+escaped (b ∷ more) attr = piece b attr ++ escaped more attr
+
+abbrev pub limited : Bytes → Bool → ℕ → Option Bytes
+limited xs attr cap =
+    let out = escaped xs attr in
+    cond (leb (length out) cap) (Some out) None
+
+abbrev pub accepts : Bytes → ℕ → Bytes → ℕ → Bool
+accepts old kind xs cap =
+    leb kind 10 && leb (length old + length (render kind xs)) cap

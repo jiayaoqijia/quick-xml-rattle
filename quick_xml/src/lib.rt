@@ -4,7 +4,8 @@
 
 use std::marker::Model;
 pub use xml_attr::{attribute, name, qname, skip};
-pub use xml_writer::Writer;
+pub use xml_writer::{escape, Writer};
+pub use xml_scope::{validate, BOUND, UNBOUND, UNKNOWN, DEFAULT_MAX_NAMESPACE_BINDINGS};
 
 pub const EOF: u8 = 0;
 pub const START: u8 = 1;
@@ -29,6 +30,7 @@ fn matches(stack: &[Vec<u8>], raw: &[u8]) -> bool
 fn step(stack: &mut Vec<Vec<u8>>, kind: u8, raw: &[u8]) -> bool
     ensures exact { (stack.new, result) ≡ specs.step stack.old kind raw.now }
     ensures atomic { result ≡ false → stack.new ≡ stack.old }
+    ensures depth { result ≡ true → length stack.new ≡ specs.depth (length stack.old) kind }
 {
     if kind == EOF { return stack.is_empty(); }
     if kind == END {
@@ -129,7 +131,17 @@ impl ChunkReader {
             (self.new, elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now, p.2) ]) ≡ specs.chunk self.old xs.now last
         }
         ensures atomic { result ≡ None → self.new ≡ self.old }
+        ensures final_slice {
+            last ≡ true →
+            specs.project xs.now self.new (elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now, p.2) ]) ≡
+              specs.read (xs.now, self.old)
+        }
+        ensures complete {
+            (p : _) → result ≡ Some p → p.0 ≤ 10 →
+            specs.project xs.now self.new (Some (p.0, p.1.now, p.2)) ≡ specs.read (xs.now, self.old)
+        }
         ensures bounds { (p : _) → result ≡ Some p → p.2 ≤ length xs.now }
+        ensures progress { (p : _) → result ≡ Some p → (p.0 ≡ 0) ⊎ (p.0 ≡ 11) ⊎ (0 < p.2) }
         ensures waiting { (p : _) → result ≡ Some p → p.0 ≡ 11 → (self.new ≡ self.old) × (p.2 ≡ 0) × (last ≡ false) }
         ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → (length xs.now ≡ 0) × (length self.old ≡ 0) × (last ≡ true) }
     {
@@ -147,5 +159,177 @@ impl ChunkReader {
         let raw = xml_event::cut(xs, a, b);
         if !step(&mut self.stack, kind, raw) { return None; }
         Some((kind, raw, end))
+    }
+}
+
+fn next(xs: &[u8], last: bool) -> Option<(u8, &[u8], usize)>
+    ensures exact {
+        elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now, p.2) ] ≡ specs.next xs.now last
+    }
+    ensures slice {
+        (p : _) → result ≡ Some p → p.0 ≤ 10 → (s : specs.Stack) →
+        specs.commit xs.now s (p.0, p.1.now, p.2) ≡ specs.read (xs.now, s)
+    }
+    ensures range { (p : _) → result ≡ Some p → p.0 ≤ 11 }
+    ensures bounds { (p : _) → result ≡ Some p → p.2 ≤ length xs.now }
+    ensures progress { (p : _) → result ≡ Some p → (p.0 ≡ 0) ⊎ (p.0 ≡ 11) ⊎ (0 < p.2) }
+    ensures waiting { (p : _) → result ≡ Some p → p.0 ≡ 11 → (p.2 ≡ 0) × (last ≡ false) }
+    ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → (length xs.now ≡ 0) × (last ≡ true) }
+{
+    let (kind, a, b, end) = match xml_event::event(xs) {
+        None => {
+            if last || !xml_event::incomplete(xs) { return None; }
+            return Some((NEED_MORE, &[], 0));
+        }
+        Some(p) => p,
+    };
+    if !last && (kind == EOF || (kind == TEXT && end == xs.len())) {
+        return Some((NEED_MORE, &[], 0));
+    }
+    Some((kind, xml_event::cut(xs, a, b), end))
+}
+
+fn available(quotas: &[usize], limit: usize) -> usize
+    ensures { result ≡ specs.available quotas.now limit }
+{
+    if quotas.is_empty() { return limit; }
+    quotas[quotas.len() - 1]
+}
+
+fn approve(quotas: &[usize], limit: usize, max_depth: usize, n: usize, kind: u8, raw: &[u8]) -> Option<usize>
+    ensures exact { result ≡ specs.approve quotas.now limit max_depth n kind raw.now }
+    ensures opened { (q : _) → result ≡ Some q → kind ≡ 1 → (n < max_depth) × (n < 65535) }
+{
+    if kind == START || kind == EMPTY {
+        if n >= max_depth || n >= 65535 { return None; }
+        return validate(raw, available(quotas, limit));
+    }
+    Some(0)
+}
+
+fn advance(quotas: &mut Vec<usize>, kind: u8, left: usize)
+    ensures exact { quotas.new ≡ specs.advance quotas.old kind left }
+    ensures depth { length quotas.new ≡ specs.depth (length quotas.old) kind }
+{
+    if kind == START { quotas.push(left); }
+    if kind == END { quotas.pop(); }
+}
+
+/// Namespace-aware checked pull reader. Charge completed events by their
+/// consumed size and incomplete events by the entire inspected window.
+#[derive(Drop)]
+pub struct NsReader {
+    stack: Vec<Vec<u8>>,
+    quotas: Vec<usize>,
+    budget: usize,
+    max_depth: usize,
+    limit: usize,
+}
+
+impl Model for NsReader {
+    ghost Value = { specs.Context };
+    ghost NsReader = { λ stack quotas budget max_depth limit. (stack, quotas, budget, max_depth, limit) };
+}
+
+impl NsReader {
+    pub fn new(budget: usize, max_depth: usize, limit: usize) -> Self
+        ensures { result ≡ specs.start budget max_depth limit }
+    { Self { stack: Vec::new(), quotas: Vec::new(), budget, max_depth, limit } }
+
+    pub fn depth(&self) -> usize
+        ensures { result ≡ length self.now.0 }
+    { self.stack.len() }
+
+    pub fn remaining_budget(&self) -> usize
+        ensures { result ≡ self.now.2 }
+    { self.budget }
+
+    pub fn remaining_bindings(&self) -> usize
+        ensures { result ≡ specs.available self.now.1 self.now.4 }
+    { available(self.quotas.as_slice(), self.limit) }
+
+    /// Pass the raw payload of the current START or EMPTY event.
+    pub fn resolve_attribute(&self, tag: &[u8], key: &[u8]) -> Option<(u8, Vec<u8>)>
+        ensures { result ≡ specs.attribute_uri self.now.0 tag.now key.now }
+    {
+        validate(tag, 18446744073709551615usize)?;
+        Some(xml_scope::resolve(self.stack.as_slice(), tag, key, true))
+    }
+
+    /// Return event kind, raw payload, consumed length, namespace status,
+    /// and either the URI (BOUND) or missing prefix (UNKNOWN).
+    pub fn read_resolved<'b>(&mut self, xs: &'b [u8], last: bool) -> Option<(u8, &'b [u8], usize, u8, Vec<u8>)>
+        ensures exact {
+            (self.new, elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now, p.2, p.3, p.4) ]) ≡ specs.checked self.old xs.now last
+        }
+        ensures atomic { result ≡ None → self.new ≡ self.old }
+        ensures bounds { (p : _) → result ≡ Some p → (p.2 ≤ length xs.now) × (p.3 ≤ 2) }
+        ensures progress { (p : _) → result ≡ Some p → (p.0 ≡ 0) ⊎ (p.0 ≡ 11) ⊎ (0 < p.2) }
+        ensures complete {
+            (p : _) → result ≡ Some p → p.0 ≤ 10 →
+            specs.project xs.now self.new.0 (Some (p.0, p.1.now, p.2)) ≡ specs.read (xs.now, self.old.0)
+        }
+        ensures range { (p : _) → result ≡ Some p → p.0 ≤ 11 }
+        ensures spent { (p : _) → result ≡ Some p → self.new.2 + specs.charge (length xs.now) p.0 p.2 ≡ self.old.2 }
+        ensures aligned { length self.old.0 ≡ length self.old.1 → length self.new.0 ≡ length self.new.1 }
+        ensures depth { length self.old.0 ≤ self.old.3 → length self.new.0 ≤ self.old.3 }
+        ensures waiting { (p : _) → result ≡ Some p → p.0 ≡ 11 → (self.new.0 ≡ self.old.0) × (self.new.1 ≡ self.old.1) × (p.2 ≡ 0) × (last ≡ false) }
+        ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → (length xs.now ≡ 0) × (length self.old.0 ≡ 0) × (last ≡ true) }
+    {
+        if xs.len() > self.budget { return None; }
+        let (kind, raw, n) = next(xs, last)?;
+        let left = approve(self.quotas.as_slice(), self.limit, self.max_depth, self.stack.len(), kind, raw)?;
+        let (status, uri) = xml_scope::element(self.stack.as_slice(), kind, raw);
+        if !step(&mut self.stack, kind, raw) { return None; }
+        advance(&mut self.quotas, kind, left);
+        self.budget -= if kind == NEED_MORE { xs.len() } else { n };
+        Some((kind, raw, n, status, uri))
+    }
+}
+
+pub const NO_ERROR: u8 = 0;
+pub const BUDGET_EXCEEDED: u8 = 1;
+pub const MALFORMED_EVENT: u8 = 2;
+pub const TOO_DEEP: u8 = 3;
+pub const INVALID_TAG: u8 = 4;
+pub const TOO_MANY_BINDINGS: u8 = 5;
+pub const UNBALANCED: u8 = 6;
+
+fn accepts(stack: &[Vec<u8>], kind: u8, raw: &[u8]) -> bool
+    ensures { result ≡ (specs.step stack.now kind raw.now).1 }
+{
+    if kind == EOF { return stack.is_empty(); }
+    if kind == END { return matches(stack, raw); }
+    if kind == START || kind == EMPTY { return !name(raw).0.is_empty(); }
+    true
+}
+
+impl NsReader {
+    /// Diagnose a failed read_resolved on the same input without consuming
+    /// bytes or changing the stack. NEED_MORE is a successful read.
+    pub fn diagnose(&self, xs: &[u8], last: bool) -> u8
+        ensures exact { result ≡ specs.reason self.now xs.now last }
+        ensures range { result ≤ 6 }
+        ensures agrees { eqb result 0 ≡ specs.succeeds self.now xs.now last }
+    {
+        if xs.len() > self.budget { return BUDGET_EXCEEDED; }
+        let (kind, raw, _) = match next(xs, last) {
+            None => return MALFORMED_EVENT,
+            Some(p) => p,
+        };
+        match approve(self.quotas.as_slice(), self.limit, self.max_depth, self.stack.len(), kind, raw) {
+            None => {
+                if self.stack.len() >= self.max_depth || self.stack.len() >= 65535 {
+                    return TOO_DEEP;
+                }
+                match validate(raw, 18446744073709551615usize) {
+                    None => INVALID_TAG,
+                    Some(_) => TOO_MANY_BINDINGS,
+                }
+            }
+            Some(_) => {
+                if accepts(self.stack.as_slice(), kind, raw) { NO_ERROR } else { UNBALANCED }
+            }
+        }
     }
 }

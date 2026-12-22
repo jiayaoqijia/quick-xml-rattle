@@ -8,6 +8,7 @@ from Rattle.core.specs.Traits.Cmp use list_eq
 use Rattle.xml_event.specs as lex
 use Rattle.xml_attr.specs as attr
 use Rattle.xml_ns.specs as ns
+use Rattle.xml_scope.specs as scope
 abbrev pub Bytes : Type 0
 Bytes = List ℕ
 
@@ -56,3 +57,101 @@ chunk stack xs final =
           (stack, Some (11, [], 0))
           (cond t.1 (t.0, Some (p.0, raw, p.3)) (stack, None))
     ]
+
+abbrev pub depth : ℕ → ℕ → ℕ
+depth n kind = cond (eqb kind 1) (n + 1) (cond (eqb kind 2) (n - 1) n)
+
+abbrev pub next : Bytes → Bool → Option ChunkEvent
+next xs final =
+    elim (lex.event xs) [
+      | None ↦ cond (final || not (lex.incomplete xs)) None (Some (11, [], 0))
+      | Some p ↦
+        cond (not final && (eqb p.0 0 || (eqb p.0 4 && eqb p.3 (length xs))))
+          (Some (11, [], 0))
+          (Some (p.0, lex.cut xs p.1 p.2, p.3))
+    ]
+
+abbrev pub available : List ℕ → ℕ → ℕ
+available quotas limit =
+    cond (eqb (length quotas) 0) limit (get_or quotas (length quotas - 1) 0)
+
+abbrev pub approve : List ℕ → ℕ → ℕ → ℕ → ℕ → Bytes → Option ℕ
+approve quotas limit max_depth n kind raw =
+    cond (eqb kind 1 || eqb kind 3)
+      (cond (leb max_depth n || leb 65535 n) None (scope.validate raw (available quotas limit)))
+      (Some 0)
+
+abbrev pub advance : List ℕ → ℕ → ℕ → List ℕ
+advance quotas kind left =
+    cond (eqb kind 1) (quotas ++ [ left ])
+      (cond (eqb kind 2) (take (length quotas - 1) quotas) quotas)
+
+abbrev pub Context : Type 0
+Context = Stack × List ℕ × ℕ × ℕ × ℕ
+
+abbrev pub Resolved : Type 0
+Resolved = ℕ × Bytes × ℕ × ℕ × Bytes
+
+abbrev pub start : ℕ → ℕ → ℕ → Context
+start budget max_depth limit = ([], [], budget, max_depth, limit)
+
+abbrev pub charge : ℕ → ℕ → ℕ → ℕ
+charge size kind n = cond (eqb kind 11) size n
+
+abbrev pub accept : Context → ChunkEvent → ℕ → Context × Option Resolved
+accept s p size =
+    let t = step s.0 p.0 p.1 in
+    let r = scope.element s.0 p.0 p.1 in
+    let budget = s.2 - charge size p.0 p.2 in
+    elim (approve s.1 s.4 s.3 (length s.0) p.0 p.1) [
+      | None ↦ (s, None)
+      | Some left ↦ cond t.1
+           ((t.0, advance s.1 p.0 left, budget, s.3, s.4), Some (p.0, p.1, p.2, r.0, r.1))
+           (s, None)
+    ]
+
+abbrev pub checked : Context → Bytes → Bool → Context × Option Resolved
+checked s xs final =
+    cond (ltb s.2 (length xs)) (s, None)
+        (elim (next xs final) [
+          | None ↦ (s, None)
+          | Some p ↦ accept s p (length xs)
+        ])
+
+abbrev pub attribute_uri : Stack → Bytes → Bytes → Option (ℕ × Bytes)
+attribute_uri stack tag key =
+    elim (scope.validate tag 18446744073709551615) [
+      | None ↦ None
+      | Some left ↦ Some (scope.resolve stack tag key true)
+    ]
+
+-- Reconstruct the slice reader's remaining bytes from a chunk result.
+abbrev pub project : Bytes → Stack → Option ChunkEvent → State × Option (ℕ × Bytes)
+project xs stack event =
+    elim event [
+      | None ↦ ((xs, stack), None)
+      | Some p ↦ ((drop p.2 xs, stack), Some (p.0, p.1))
+    ]
+
+abbrev pub commit : Bytes → Stack → ChunkEvent → State × Option (ℕ × Bytes)
+commit xs stack p =
+    let t = step stack p.0 p.1 in
+    cond t.1 (project xs t.0 (Some p)) ((xs, stack), None)
+
+-- Failure codes distinguish exhausted caller resources from XML errors.
+abbrev pub reason_after : Context → ChunkEvent → ℕ
+reason_after s p =
+    elim (approve s.1 s.4 s.3 (length s.0) p.0 p.1) [
+      | None ↦ cond (leb s.3 (length s.0) || leb 65535 (length s.0)) 3
+        (elim (scope.validate p.1 18446744073709551615) [ None ↦ 4 | Some k ↦ 5 ])
+      | Some left ↦ cond (step s.0 p.0 p.1).1 0 6
+    ]
+
+abbrev pub reason : Context → Bytes → Bool → ℕ
+reason s xs final =
+    cond (ltb s.2 (length xs)) 1
+    (elim (next xs final) [ None ↦ 2 | Some p ↦ reason_after s p ])
+
+abbrev pub succeeds : Context → Bytes → Bool → Bool
+succeeds s xs final =
+    elim (checked s xs final).1 [ None ↦ false | Some p ↦ true ]

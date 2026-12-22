@@ -76,3 +76,13 @@ event xs =
     (cond (eqb kind 7 || eqb kind 8) (delimited xs kind 2 4 1)
     (cond (eqb kind 10) (doctype xs)
     (cond (eqb kind 255) None (tag xs (eqb kind 2)))))))))
+
+abbrev pub incomplete : Bytes → Bool
+incomplete xs =
+    let kind = prefix xs in
+    cond (eqb kind 255)
+        (starts [ 60, 33, 45, 45 ] xs ||
+         starts [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ] xs ||
+         starts [ 60, 33, 68, 79, 67, 84, 89, 80, 69 ] xs)
+    (cond (eqb kind 9) (eqb (scan.find (drop 1 xs) 5) (length (drop 1 xs)))
+    (cond (eqb kind 1 || eqb kind 2 || eqb kind 10) (eqb (scan.find xs 1) (length xs)) true))

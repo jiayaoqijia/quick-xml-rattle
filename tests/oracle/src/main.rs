@@ -2,8 +2,8 @@
 //! Generate portable binary event fixtures using the published Rust crate.
 use quick_xml::{
     errors::{Error, IllFormedError},
-    events::Event,
-    name::ResolveResult,
+    events::{attributes::Attribute, Event},
+    name::{NamespaceError, ResolveResult, DEFAULT_MAX_NAMESPACE_BINDINGS},
     NsReader, Writer,
 };
 use std::io::{self, Write};
@@ -15,9 +15,18 @@ fn field(out: &mut Vec<u8>, data: &[u8]) {
 
 fn namespace(out: &mut Vec<u8>, result: ResolveResult<'_>) {
     match result {
-        ResolveResult::Bound(uri) => field(out, uri.0.as_bytes()),
-        ResolveResult::Unbound => field(out, &[]),
-        ResolveResult::Unknown(prefix) => panic!("undeclared prefix {prefix}"),
+        ResolveResult::Bound(uri) => {
+            out.push(1);
+            field(out, uri.0.as_bytes());
+        }
+        ResolveResult::Unbound => {
+            out.push(0);
+            field(out, &[]);
+        }
+        ResolveResult::Unknown(prefix) => {
+            out.push(2);
+            field(out, prefix.as_bytes());
+        }
     }
 }
 
@@ -42,9 +51,14 @@ fn sample(out: &mut Vec<u8>, xml: &str) {
         };
         out.push(tag);
         field(out, event.as_bytes());
+        let resolution = match &event {
+            Event::Start(e) | Event::Empty(e) => reader.resolver().resolve_element(e.name()).0,
+            Event::End(e) => reader.resolver().resolve_element(e.name()).0,
+            _ => ResolveResult::Unbound,
+        };
+        namespace(out, resolution);
         if let Event::Start(e) | Event::Empty(e) = &event {
             field(out, e.name().0.as_bytes());
-            namespace(out, reader.resolver().resolve_element(e.name()).0);
             for attr in e.attributes() {
                 let attr = attr.unwrap();
                 field(out, attr.key.0.as_bytes());
@@ -61,8 +75,83 @@ fn sample(out: &mut Vec<u8>, xml: &str) {
     field(out, &writer.into_inner());
 }
 
+fn bindings(n: usize) -> String {
+    let mut xml = String::from("<p0:r");
+    for i in 0..n {
+        xml.push_str(&format!(" xmlns:p{i}='urn:{i}'"));
+    }
+    xml.push_str("/>");
+    xml
+}
+
+fn depth(out: &mut Vec<u8>) {
+    let n = u16::MAX as u32;
+    let mut xml = "<xml:r>".repeat(n as usize);
+    xml.push_str("<xml:r/>");
+    let mut reader = NsReader::from_str(&xml);
+    for _ in 0..n {
+        assert!(matches!(reader.read_event(), Ok(Event::Start(_))));
+    }
+    assert!(matches!(
+        reader.read_event(),
+        Err(Error::Namespace(NamespaceError::TooDeeplyNested(65535)))
+    ));
+    out.extend(n.to_le_bytes());
+}
+
+fn escaped(out: &mut Vec<u8>) {
+    let cases = ["", "raw", "<&>", "\t\r\n", "a'&<\">", "&amp;", "π→书\n&\t"];
+    out.extend(u32::try_from(cases.len() * cases.len()).unwrap().to_le_bytes());
+    for a in cases {
+        for b in cases {
+            let text = format!("{a}{b}");
+            field(out, text.as_bytes());
+            field(out, quick_xml::escape::escape(&text[..]).as_bytes());
+            field(out, Attribute::from(("k", &text[..])).value.as_bytes());
+        }
+    }
+}
+
+fn namespace_errors(out: &mut Vec<u8>) {
+    let cases = [
+        "<a xmlns:xml='urn:no'/>",
+        "<a xmlns:xmlns='urn:no'/>",
+        "<a xmlns:='urn:broken'/>",
+        "<a xmlns='http://www.w3.org/XML/1998/namespace'/>",
+        "<a xmlns='http://www.w3.org/2000/xmlns/'/>",
+        "<a xmlns:q='http://www.w3.org/XML/1998/namespace'/>",
+        "<a xmlns:q='http://www.w3.org/2000/xmlns/'/>",
+        "<a xmlns='u' xmlns='v'/>",
+        "<a xmlns:q='u' xmlns:q='v'/>",
+        &bindings(129),
+    ];
+    out.extend(u32::try_from(cases.len()).unwrap().to_le_bytes());
+    for input in cases {
+        let mut reader = NsReader::from_str(input);
+        assert!(matches!(reader.read_event(), Err(Error::Namespace(_))), "{input}");
+        field(out, input.as_bytes());
+    }
+    let malformed = [
+        "<a k='v' k='w'/>",
+        "<a broken/>",
+        "<a k=no/>",
+        "<a k=/>",
+    ];
+    out.extend(u32::try_from(malformed.len()).unwrap().to_le_bytes());
+    for input in malformed {
+        let mut reader = NsReader::from_str(input);
+        let Event::Empty(event) = reader.read_event().unwrap() else { panic!() };
+        assert!(event.attributes().any(|result| result.is_err()));
+        field(out, input.as_bytes());
+    }
+}
+
 fn main() {
-    let mut out = b"QXE3".to_vec();
+    let mut out = b"QXE4".to_vec();
+    assert_eq!(DEFAULT_MAX_NAMESPACE_BINDINGS, 128);
+    depth(&mut out);
+    escaped(&mut out);
+    namespace_errors(&mut out);
     let missing = [
         "<!DOCTYPE>",
         "<!DOCTYPE >",
@@ -100,6 +189,17 @@ fn main() {
         "<r xmlns:x='urn:x'><x:a xmlns:x='urn:shadow'/><x:b/></r>",
     ] {
         sample(&mut out, input);
+    }
+    for xml in [
+        "<u:root u:k='v'><u:x/></u:root>",
+        "<p:a xmlns:p='one'><p:a xmlns:p='two'></p:a><p:b/></p:a>",
+        "<p:r xmlns:p='one'><p:a xmlns:p=''><p:b/></p:a><p:c/></p:r>",
+        "<xml:r xmlns:xml='http://www.w3.org/XML/1998/namespace' xml:lang='en'></xml:r>",
+        "<r xmlns='u'><a xmlns=''><b/></a><b/></r>",
+        "<r xmlns='u' xmlns:p='v'><a q:absent='z' k='x' p:k='x'/></r>",
+        &bindings(128),
+    ] {
+        sample(&mut out, xml);
     }
     for name in ["item", "x", "abc-d", "书", "a.b", "_n"] {
         for gap in [" ", "\t", "\n", "  "] {

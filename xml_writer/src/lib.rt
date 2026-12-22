@@ -61,3 +61,75 @@ impl Writer {
         true
     }
 }
+
+fn piece(out: &mut Vec<u8>, b: u8, attr: bool)
+    ensures { out.new ≡ out.old ++ specs.piece b attr }
+{
+    if b == 38 { out.extend_from_slice(b"&amp;"); return; }
+    if b == 60 { out.extend_from_slice(b"&lt;"); return; }
+    if b == 62 { out.extend_from_slice(b"&gt;"); return; }
+    if b == 34 { out.extend_from_slice(b"&quot;"); return; }
+    if b == 39 { out.extend_from_slice(b"&apos;"); return; }
+    if b == 13 { out.extend_from_slice(b"&#13;"); return; }
+    if attr && b == 10 { out.extend_from_slice(b"&#10;"); return; }
+    if attr && b == 9 { out.extend_from_slice(b"&#9;"); return; }
+    out.push(b);
+}
+
+/// Escape a text node or attribute value, rejecting output over the byte cap.
+/// Attribute values protect tab and line feed against XML normalization.
+pub fn escape(xs: &[u8], attr: bool, cap: usize) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.limited xs.now attr cap }
+    ensures bound { (v : _) → result ≡ Some v → length v ≤ cap }
+{
+    let mut out = Vec::new();
+    for &b in xs {
+        piece(&mut out, b, attr);
+        if out.len() > cap { return None; }
+    }
+    Some(out)
+}
+
+impl Writer {
+    /// Enforce a maximum total buffered length, without partial appends.
+    pub fn write_bounded(&mut self, kind: u8, xs: &[u8], cap: usize) -> bool
+        ensures accepted { result ≡ specs.accepts self.old kind xs.now cap }
+        ensures exact { self.new ≡ cond result (self.old ++ specs.render kind xs.now) self.old }
+        ensures bound { result ≡ true → length self.new ≤ cap }
+    {
+        if self.buf.len() > cap || kind > 10 { return false; }
+        if kind == 0 { return true; }
+        let left = cap - self.buf.len();
+        if xs.len() > left { return false; }
+        let room = left - xs.len();
+        let a = opening(kind).len();
+        if a > room || closing(kind).len() > room - a { return false; }
+        self.write_event(kind, xs)
+    }
+
+    /// Atomically append escaped text up to the total buffered byte cap.
+    pub fn write_text(&mut self, xs: &[u8], cap: usize) -> bool
+        ensures accepted { result ≡ leb (length self.old + length (specs.escaped xs.now false)) cap }
+        ensures exact { self.new ≡ cond result (self.old ++ specs.escaped xs.now false) self.old }
+        ensures bound { result ≡ true → length self.new ≤ cap }
+    {
+        if self.buf.len() > cap { return false; }
+        match escape(xs, false, cap - self.buf.len()) {
+            None => false,
+            Some(value) => {
+                self.buf.extend_from_slice(value.as_slice());
+                true
+            }
+        }
+    }
+
+    /// Return all buffered bytes and leave an empty writer.
+    pub fn drain(&mut self) -> Vec<u8>
+        ensures empty { self.new ≡ [] }
+        ensures exact { result ≡ self.old }
+    {
+        let mut out = Vec::new();
+        std::mem::swap(&mut out, &mut self.buf);
+        out
+    }
+}

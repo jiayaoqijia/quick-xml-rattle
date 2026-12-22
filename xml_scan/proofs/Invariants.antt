@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-only
-from RattleGenerated.Prelude use ThisTarget, length, ◌≡◌, ◌+◌
+from RattleGenerated.Prelude use ThisTarget, length, ◌≡◌, ◌+◌, ◌++◌
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.xml_scan.crate.given {𝓁} as ask
 use Rattle.xml_scan.specs as spec
@@ -8,5 +8,7 @@ abbrev pub find : ask.find-given
 find = record {
     loop-b = λ now.
       (now.i + length now.b-iterator ≡ length now.xs.now) ×
-      (spec.run now.mode now.q now.i now.b-iterator ≡ spec.find now.xs.now now.mode);
+      (spec.run now.mode now.q now.i now.b-iterator ≡ spec.find now.xs.now now.mode) ×
+      ((suffix : spec.Bytes) → spec.run now.mode now.q now.i (now.b-iterator ++ suffix) ≡
+          spec.find (now.xs.now ++ suffix) now.mode);
 }

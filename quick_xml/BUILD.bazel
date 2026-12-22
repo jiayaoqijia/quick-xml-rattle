@@ -3,5 +3,5 @@ load("@rattle//bazel:rules.bzl", "rattle_library")
 rattle_library(
     name = "quick_xml",
     visibility = ["//visibility:public"],
-    deps = ["@rattle//library/std", "//xml_event", "//xml_attr", "//xml_writer", "//xml_ns"],
+    deps = ["@rattle//library/std", "//xml_event", "//xml_attr", "//xml_writer", "//xml_ns", "//xml_scope"],
 )

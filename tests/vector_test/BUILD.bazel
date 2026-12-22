@@ -7,6 +7,7 @@ rattle_binary(
         "//quick_xml",
         "//xml_attr",
         "//xml_writer",
+        "//xml_scope",
     ],
     o3 = True,
 )

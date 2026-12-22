@@ -1,0 +1,67 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+
+use Rattle.xml_scan.specs as scan
+use Rattle.xml_attr.specs as attr
+use Rattle.xml_ns.specs as ns
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub resolve : List Bytes → Bytes → Bytes → Bool → ℕ × Bytes
+resolve stack tag key attribute =
+    let prefix = (attr.qname key).0 in
+    elim (ns.resolve stack tag key attribute) [
+      | Some uri ↦ (1, uri)
+      | None ↦ cond (eqb (length prefix) 0) (0, []) (2, prefix)
+    ]
+
+abbrev pub element : List Bytes → ℕ → Bytes → ℕ × Bytes
+element stack kind raw =
+    cond (eqb kind 1 || eqb kind 3) (resolve stack raw (attr.split raw 6).0 false)
+    (cond (eqb kind 2) (resolve stack [] raw false) (0, []))
+
+abbrev pub shape : Bytes → Bool
+shape key =
+    let local = (attr.qname key).1 in
+    not (eqb (length key) 0 || eqb (get_or key 0 0) 58) &&
+    not (eqb (length local) 0) && eqb (scan.find local 9) (length local)
+
+abbrev pub charge : Bytes → Bytes → ℕ → Option ℕ
+charge key value left =
+    let q = attr.qname key in
+    let xmlns = [ 120, 109, 108, 110, 115 ] in
+    let prefix = list_eq eqb q.0 xmlns in
+    let xml = list_eq eqb value [ 104, 116, 116, 112, 58, 47, 47, 119, 119, 119, 46, 119, 51, 46, 111, 114, 103, 47, 88, 77, 76, 47, 49, 57, 57, 56, 47, 110, 97, 109, 101, 115, 112, 97, 99, 101 ] in
+    let reserved = list_eq eqb value [ 104, 116, 116, 112, 58, 47, 47, 119, 119, 119, 46, 119, 51, 46, 111, 114, 103, 47, 50, 48, 48, 48, 47, 120, 109, 108, 110, 115, 47 ] in
+    cond (not prefix && not (list_eq eqb key xmlns)) (Some left)
+    (cond (prefix && list_eq eqb q.1 xmlns) None
+    (cond (prefix && list_eq eqb q.1 [ 120, 109, 108 ]) (cond xml (Some left) None)
+    (cond (eqb left 0 || xml || reserved) None (Some (left - 1)))))
+
+abbrev pub duplicate : Bytes → Bytes → Bytes → Bool
+duplicate [] xs key = false
+duplicate (f ∷ fuel) xs key =
+    elim (attr.attribute xs) [
+      | None ↦ false
+      | Some p ↦ list_eq eqb p.0 key || duplicate fuel p.2 key
+    ]
+
+abbrev pub check : Bytes → Bytes → ℕ → Option ℕ
+check [] xs left = cond (eqb (length (attr.skip xs)) 0) (Some left) None
+check (f ∷ fuel) xs left =
+    cond (eqb (length (attr.skip xs)) 0) (Some left)
+    (elim (attr.attribute xs) [
+      | None ↦ None
+      | Some p ↦ cond (not (shape p.0) || not (eqb (scan.find p.1 60) (length p.1)) || duplicate p.2 p.2 p.0) None
+          (elim (charge p.0 p.1 left) [ None ↦ None | Some n ↦ check fuel p.2 n ])
+    ])
+
+abbrev pub validate : Bytes → ℕ → Option ℕ
+validate tag limit =
+    let q = attr.split tag 6 in
+    cond (shape q.0) (check q.1 q.1 limit) None
