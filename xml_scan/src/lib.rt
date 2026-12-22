@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+pub fn whitespace(b: u8) -> bool
+    ensures { result ≡ specs.ws b }
+{ b == 32 || b == 9 || b == 10 || b == 13 }
+
+fn stop(mode: u8, q: u8, b: u8) -> bool
+    ensures { result ≡ specs.stop mode q b }
+{
+    if mode == 0 { return b == 60 || b == 38; }
+    if mode == 1 { return q == 0 && b == 62; }
+    if mode == 2 || mode == 3 { return q == 2 && b == 62; }
+    if mode == 4 { return q == 1 && b == 62; }
+    if mode == 5 { return b == 59 || b == 60 || b == 38; }
+    if mode == 6 { return whitespace(b); }
+    if mode == 7 { return !whitespace(b); }
+    if mode == 8 { return whitespace(b) || b == 61; }
+    if mode == 9 { return b == 58; }
+    b == mode
+}
+
+fn update(mode: u8, q: u8, b: u8) -> u8
+    ensures { result ≡ specs.update mode q b }
+{
+    if mode == 1 {
+        if q == 0 { return if b == 34 || b == 39 { b } else { 0 }; }
+        return if b == q { 0 } else { q };
+    }
+    if mode == 4 { return if b == 63 { 1 } else { 0 }; }
+    if (mode == 2 && b == 45) || (mode == 3 && b == 93) {
+        return if q == 0 { 1 } else { 2 };
+    }
+    0
+}
+
+/// Offset of the first matching terminator, or the length if absent.
+pub fn find(xs: &[u8], mode: u8) -> usize
+    ensures exact { result ≡ specs.find xs.now mode }
+    ensures bound { result ≤ length xs.now }
+{
+    let mut i = 0usize;
+    let mut q = 0u8;
+    for &b in xs {
+        if stop(mode, q, b) { return i; }
+        q = update(mode, q, b);
+        i += 1;
+    }
+    i
+}

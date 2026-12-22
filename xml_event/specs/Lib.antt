@@ -1,0 +1,71 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+use Rattle.xml_scan.specs as scan
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub Span : Type 0
+Span = ℕ × ℕ × ℕ × ℕ
+
+abbrev pub starts : Bytes → Bytes → Bool
+starts xs p = leb (length p) (length xs) && list_eq eqb (take (length p) xs) p
+
+abbrev pub cut : Bytes → ℕ → ℕ → Bytes
+cut xs a b = take (b - a) (drop a xs)
+
+abbrev pub prefix : Bytes → ℕ
+prefix xs =
+    cond (eqb (length xs) 0) 0
+    (cond (eqb (get_or xs 0 0) 38) 9
+    (cond (not (eqb (get_or xs 0 0) 60)) 4
+    (cond (starts xs [ 60, 47 ]) 2
+    (cond (starts xs [ 60, 33, 45, 45 ]) 6
+    (cond (starts xs [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ]) 5
+    (cond (starts xs [ 60, 33, 68, 79, 67, 84, 89, 80, 69, 32 ]) 10
+    (cond (starts xs [ 60, 33 ]) 255
+    (cond (starts xs [ 60, 63, 120, 109, 108 ] && ltb 5 (length xs) && scan.ws (get_or xs 5 0)) 7
+    (cond (starts xs [ 60, 63 ]) 8 1)))))))))
+
+abbrev pub delimited : Bytes → ℕ → ℕ → ℕ → ℕ → Option Span
+delimited xs kind start mode trim =
+    let i = scan.find (drop start xs) mode in
+    cond (ltb (length xs) start || ltb i trim || leb (length xs) (start + i)) None
+        (Some (kind, start, start + i - trim, start + i + 1))
+
+abbrev pub tag : Bytes → Bool → Option Span
+tag xs closing =
+    let a = cond closing 2 1 in
+    let b = a + scan.find (drop a xs) 1 in
+    cond (ltb (length xs) a || leb (length xs) b || eqb b a) None
+    (cond closing
+        (let raw = cut xs a b in
+         let n = scan.find raw 6 in
+         cond (eqb n 0 || not (eqb (n + scan.find (drop n raw) 7) (length raw))) None
+           (Some (2, a, a + n, b + 1)))
+        (cond (eqb (get_or xs (b - 1) 0) 47)
+            (cond (eqb b (a + 1)) None (Some (3, a, b - 1, b + 1)))
+            (Some (1, a, b, b + 1))))
+
+abbrev pub reference : Bytes → Option Span
+reference xs =
+    let b = 1 + scan.find (drop 1 xs) 5 in
+    cond (leb (length xs) b || eqb b 1 || not (eqb (get_or xs b 0) 59)) None
+        (Some (9, 1, b, b + 1))
+
+abbrev pub event : Bytes → Option Span
+event xs =
+    let kind = prefix xs in
+    cond (eqb kind 0) (Some (0, 0, 0, 0))
+    (cond (eqb kind 4) (let n = scan.find xs 0 in cond (eqb n 0) None (Some (4, 0, n, n)))
+    (cond (eqb kind 9) (reference xs)
+    (cond (eqb kind 5) (delimited xs kind 9 3 2)
+    (cond (eqb kind 6) (delimited xs kind 4 2 2)
+    (cond (eqb kind 7 || eqb kind 8) (delimited xs kind 2 4 1)
+    (cond (eqb kind 10) (delimited xs kind 10 1 0)
+    (cond (eqb kind 255) None (tag xs (eqb kind 2)))))))))

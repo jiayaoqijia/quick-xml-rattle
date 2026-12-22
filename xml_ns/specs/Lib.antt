@@ -1,0 +1,51 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+use Rattle.xml_attr.specs as attr
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub declaration : Bytes → Bytes → Bool
+declaration key prefix =
+    let q = attr.qname key in
+    cond (eqb (length prefix) 0) (list_eq eqb key [ 120, 109, 108, 110, 115 ])
+        (list_eq eqb q.0 [ 120, 109, 108, 110, 115 ] && list_eq eqb q.1 prefix)
+
+abbrev pub find : Bytes → Bytes → Bytes → Option Bytes
+find [] xs prefix = None
+find (f ∷ fuel) xs prefix =
+    elim (attr.attribute xs) [
+      | None ↦ None
+      | Some p ↦ cond (declaration p.0 prefix) (Some p.1) (find fuel p.2 prefix)
+    ]
+
+abbrev pub on_tag : Bytes → Bytes → Option Bytes
+on_tag tag prefix =
+    let xs = (attr.split tag 6).1 in find xs xs prefix
+
+abbrev pub replace : Option Bytes → Option Bytes → Option Bytes
+replace old value = elim value [ None ↦ old | Some v ↦ Some v ]
+
+abbrev pub fold : List Bytes → Bytes → Option Bytes → Option Bytes
+fold [] prefix acc = acc
+fold (tag ∷ more) prefix acc =
+    fold more prefix (replace acc (on_tag tag prefix))
+
+abbrev pub lookup : List Bytes → Bytes → Bytes → Option Bytes
+lookup stack tag prefix =
+    replace (fold stack prefix None) (on_tag tag prefix)
+
+abbrev pub resolve : List Bytes → Bytes → Bytes → Bool → Option Bytes
+resolve stack tag name attribute =
+    let prefix = (attr.qname name).0 in
+    cond (list_eq eqb prefix [ 120, 109, 108 ]) (Some [ 104, 116, 116, 112, 58, 47, 47, 119, 119, 119, 46, 119, 51, 46, 111, 114, 103, 47, 88, 77, 76, 47, 49, 57, 57, 56, 47, 110, 97, 109, 101, 115, 112, 97, 99, 101 ])
+    (cond (list_eq eqb prefix [ 120, 109, 108, 110, 115 ]) (Some [ 104, 116, 116, 112, 58, 47, 47, 119, 119, 119, 46, 119, 51, 46, 111, 114, 103, 47, 50, 48, 48, 48, 47, 120, 109, 108, 110, 115, 47 ])
+    (cond (attribute && eqb (length prefix) 0) None
+      (elim (lookup stack tag prefix) [
+        | None ↦ None
+        | Some xs ↦ cond (eqb (length xs) 0) None (Some xs)
+      ])))

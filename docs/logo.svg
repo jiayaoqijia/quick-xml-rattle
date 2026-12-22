@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">XML brackets around three event lines</title>
+  <rect width="128" height="128" rx="26" fill="#11263f"/>
+  <g fill="none" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#8cead2" d="M35 36 14 64l21 28m58-56 21 28-21 28"/>
+    <path stroke="#ffd494" d="M48 43h30M54 64h29M48 85h20"/>
+  </g>
+</svg>

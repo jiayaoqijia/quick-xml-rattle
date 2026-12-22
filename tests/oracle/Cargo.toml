@@ -1,0 +1,11 @@
+[package]
+name = "quick-xml-oracle"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+quick-xml = "=0.43.0"
+
+[workspace]

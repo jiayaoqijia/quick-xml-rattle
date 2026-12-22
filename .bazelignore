@@ -1,0 +1,3 @@
+build
+tests/oracle/target
+tests/interop/target

@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+fn opening(kind: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.opening kind }
+{
+    if kind == 1 || kind == 3 { return b"<"; }
+    if kind == 2 { return b"</"; }
+    if kind == 5 { return b"<![CDATA["; }
+    if kind == 6 { return b"<!--"; }
+    if kind == 7 || kind == 8 { return b"<?"; }
+    if kind == 9 { return b"&"; }
+    if kind == 10 { return b"<!DOCTYPE "; }
+    b""
+}
+
+fn closing(kind: u8) -> &'static [u8]
+    ensures { result.now ≡ specs.closing kind }
+{
+    if kind == 1 || kind == 2 || kind == 10 { return b">"; }
+    if kind == 3 { return b"/>"; }
+    if kind == 5 { return b"]]>"; }
+    if kind == 6 { return b"-->"; }
+    if kind == 7 || kind == 8 { return b"?>"; }
+    if kind == 9 { return b";"; }
+    b""
+}
+
+use std::marker::Model;
+
+#[derive(Drop)]
+pub struct Writer { buf: Vec<u8> }
+
+impl Model for Writer {
+    ghost Value = { specs.Bytes };
+    ghost Writer = { λ buf. buf };
+}
+
+impl Writer {
+    pub fn new() -> Self
+        ensures { result ≡ [] }
+    { Self { buf: Vec::new() } }
+
+    pub fn as_slice(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    { self.buf.as_slice() }
+
+    /// Write a raw event payload. As in Reader, text is already escaped.
+    /// Unknown kinds are refused atomically. EOF writes no bytes.
+    pub fn write_event(&mut self, kind: u8, xs: &[u8]) -> bool
+        ensures exact { self.new ≡ self.old ++ specs.render kind xs.now }
+        ensures accepted { result ≡ leb kind 10 }
+        ensures atomic { result ≡ false → self.new ≡ self.old }
+    {
+        if kind > 10 { return false; }
+        if kind == 0 { return true; }
+        self.buf.extend_from_slice(opening(kind));
+        self.buf.extend_from_slice(xs);
+        self.buf.extend_from_slice(closing(kind));
+        true
+    }
+}

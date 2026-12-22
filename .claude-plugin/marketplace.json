@@ -1,0 +1,5 @@
+{
+  "name": "quick-xml-rattle",
+  "owner": {"name": "jiayaoqijia"},
+  "plugins": [{"name": "quick-xml-rattle", "source": "./", "description": "Use Rattle pull events and namespace resolution."}]
+}

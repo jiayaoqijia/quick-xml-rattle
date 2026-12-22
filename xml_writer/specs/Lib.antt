@@ -1,0 +1,34 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub opening : ℕ → Bytes
+opening kind =
+    (cond (eqb kind 1 || eqb kind 3) [ 60 ]
+    (cond (eqb kind 2) [ 60, 47 ]
+    (cond (eqb kind 5) [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ]
+    (cond (eqb kind 6) [ 60, 33, 45, 45 ]
+    (cond (eqb kind 7 || eqb kind 8) [ 60, 63 ]
+    (cond (eqb kind 9) [ 38 ]
+    (cond (eqb kind 10) [ 60, 33, 68, 79, 67, 84, 89, 80, 69, 32 ]
+    [])))))))
+
+abbrev pub closing : ℕ → Bytes
+closing kind =
+    (cond (eqb kind 1 || eqb kind 2 || eqb kind 10) [ 62 ]
+    (cond (eqb kind 3) [ 47, 62 ]
+    (cond (eqb kind 5) [ 93, 93, 62 ]
+    (cond (eqb kind 6) [ 45, 45, 62 ]
+    (cond (eqb kind 7 || eqb kind 8) [ 63, 62 ]
+    (cond (eqb kind 9) [ 59 ]
+    []))))))
+
+abbrev pub render : ℕ → Bytes → Bytes
+render kind xs =
+    cond (eqb kind 0 || ltb 10 kind) [] ((opening kind ++ xs) ++ closing kind)

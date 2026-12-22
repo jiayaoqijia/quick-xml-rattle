@@ -1,0 +1,39 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+use Rattle.xml_scan.specs as scan
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub split : Bytes → ℕ → Bytes × Bytes
+split xs mode = (take (scan.find xs mode) xs, drop (scan.find xs mode) xs)
+
+abbrev pub skip : Bytes → Bytes
+skip xs = (split xs 7).1
+
+abbrev pub qname : Bytes → Bytes × Bytes
+qname xs =
+    let p = split xs 9 in
+    cond (eqb (length p.1) 0) ([], xs) (p.0, drop 1 p.1)
+
+abbrev pub quoted : Bytes → Option (Bytes × Bytes)
+quoted xs =
+    let q = get_or xs 0 0 in
+    cond (eqb (length xs) 0 || not (eqb q 34 || eqb q 39)) None
+    (let v = split (drop 1 xs) q in
+     cond (eqb (length v.1) 0) None (Some (v.0, drop 1 v.1)))
+
+abbrev pub attribute : Bytes → Option (Bytes × Bytes × Bytes)
+attribute xs =
+    let k = split (skip xs) 8 in
+    let r = skip k.1 in
+    cond (eqb (length (skip xs)) (length xs) || eqb (length k.0) 0 ||
+          eqb (length r) 0 || not (eqb (get_or r 0 0) 61)) None
+    (elim (quoted (skip (drop 1 r))) [
+       | None ↦ None
+       | Some v ↦ Some (k.0, v.0, v.1)
+    ])

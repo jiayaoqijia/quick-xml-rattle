@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+use std::marker::Model;
+pub use xml_attr::{attribute, name, qname, skip};
+pub use xml_writer::Writer;
+
+pub const EOF: u8 = 0;
+pub const START: u8 = 1;
+pub const END: u8 = 2;
+pub const EMPTY: u8 = 3;
+pub const TEXT: u8 = 4;
+pub const CDATA: u8 = 5;
+pub const COMMENT: u8 = 6;
+pub const DECL: u8 = 7;
+pub const PI: u8 = 8;
+pub const GENERAL_REF: u8 = 9;
+pub const DOC_TYPE: u8 = 10;
+
+fn matches(stack: &[Vec<u8>], raw: &[u8]) -> bool
+    ensures { result ≡ specs.matches stack.now raw.now }
+{
+    if stack.is_empty() { return false; }
+    let item = &stack[stack.len() - 1];
+    name(item.as_slice()).0 == raw
+}
+
+fn step(stack: &mut Vec<Vec<u8>>, kind: u8, raw: &[u8]) -> bool
+    ensures exact { (stack.new, result) ≡ specs.step stack.old kind raw.now }
+    ensures atomic { result ≡ false → stack.new ≡ stack.old }
+{
+    if kind == EOF { return stack.is_empty(); }
+    if kind == END {
+        if !matches(stack.as_slice(), raw) { return false; }
+        stack.pop();
+        return true;
+    }
+    if kind == START || kind == EMPTY {
+        if name(raw).0.is_empty() { return false; }
+        if kind == START {
+            let mut copy = Vec::new();
+            copy.extend_from_slice(raw);
+            stack.push(copy);
+        }
+    }
+    true
+}
+
+/// Pull one raw event at a time from a borrowed byte slice. Only open
+/// start tags are copied. A malformed event leaves the cursor unchanged.
+#[derive(Drop)]
+pub struct Reader<'a> {
+    rest: &'a [u8],
+    stack: Vec<Vec<u8>>,
+}
+
+impl<'a> Model for Reader<'a> {
+    ghost Value = { specs.State };
+    ghost Reader = { λ rest stack. (rest.now, stack) };
+}
+
+impl<'a> Reader<'a> {
+    pub fn from_slice(xs: &'a [u8]) -> Self
+        ensures { result ≡ (xs.now, []) }
+    { Self { rest: xs, stack: Vec::new() } }
+
+    pub fn remaining(&self) -> &'a [u8]
+        ensures { result.now ≡ self.now.0 }
+    { self.rest }
+
+    pub fn depth(&self) -> usize
+        ensures { result ≡ length self.now.1 }
+    { self.stack.len() }
+
+    pub fn read_event(&mut self) -> Option<(u8, &'a [u8])>
+        ensures exact {
+            (self.new, elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now) ]) ≡ specs.read self.old
+        }
+        ensures atomic { result ≡ None → self.new ≡ self.old }
+        ensures progress { (p : _) → result ≡ Some p → 0 < length self.old.0 → length self.new.0 < length self.old.0 }
+        ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → (length self.old.0 ≡ 0) × (length self.old.1 ≡ 0) }
+    {
+        let (kind, a, b, end) = xml_event::event(self.rest)?;
+        let raw = xml_event::cut(self.rest, a, b);
+        if !step(&mut self.stack, kind, raw) { return None; }
+        self.rest = self.rest.split_at(end).1;
+        Some((kind, raw))
+    }
+}
+
+impl<'a> Reader<'a> {
+    /// Resolve a qualified name while positioned on its Start or Empty tag.
+    /// Pass that event's raw payload as tag. Unprefixed attributes have no URI.
+    pub fn resolve(&self, tag: &[u8], qualified: &[u8], attr: bool) -> Option<Vec<u8>>
+        ensures { result ≡ specs.namespace self.now.1 tag.now qualified.now attr }
+    { xml_ns::resolve(self.stack.as_slice(), tag, qualified, attr) }
+}
+
+pub const NEED_MORE: u8 = 11;
+
+/// Streaming interface with caller-managed buffering. Retain the unconsumed
+/// suffix and append the next input bytes on NEED_MORE. A trailing text run
+/// waits for a delimiter or the final chunk, keeping event boundaries stable.
+#[derive(Drop)]
+pub struct ChunkReader { stack: Vec<Vec<u8>> }
+
+impl Model for ChunkReader {
+    ghost Value = { specs.Stack };
+    ghost ChunkReader = { λ stack. stack };
+}
+
+impl ChunkReader {
+    pub fn new() -> Self
+        ensures { result ≡ [] }
+    { Self { stack: Vec::new() } }
+
+    pub fn depth(&self) -> usize
+        ensures { result ≡ length self.now }
+    { self.stack.len() }
+
+    pub fn resolve(&self, tag: &[u8], qualified: &[u8], attr: bool) -> Option<Vec<u8>>
+        ensures { result ≡ specs.namespace self.now tag.now qualified.now attr }
+    { xml_ns::resolve(self.stack.as_slice(), tag, qualified, attr) }
+
+    /// Return kind, borrowed payload and number of input bytes to consume.
+    pub fn read_chunk<'b>(&mut self, xs: &'b [u8], last: bool) -> Option<(u8, &'b [u8], usize)>
+        ensures exact {
+            (self.new, elim result [ None ↦ None | Some p ↦ Some (p.0, p.1.now, p.2) ]) ≡ specs.chunk self.old xs.now last
+        }
+        ensures atomic { result ≡ None → self.new ≡ self.old }
+        ensures bounds { (p : _) → result ≡ Some p → p.2 ≤ length xs.now }
+        ensures waiting { (p : _) → result ≡ Some p → p.0 ≡ 11 → (self.new ≡ self.old) × (p.2 ≡ 0) × (last ≡ false) }
+        ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → (length xs.now ≡ 0) × (length self.old ≡ 0) × (last ≡ true) }
+    {
+        let span = xml_event::event(xs);
+        let (kind, a, b, end) = match span {
+            None => {
+                if last { return None; }
+                return Some((NEED_MORE, &[], 0));
+            }
+            Some(p) => p,
+        };
+        if !last && (kind == EOF || (kind == TEXT && end == xs.len())) {
+            return Some((NEED_MORE, &[], 0));
+        }
+        let raw = xml_event::cut(xs, a, b);
+        if !step(&mut self.stack, kind, raw) { return None; }
+        Some((kind, raw, end))
+    }
+}

@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "chunk_test",
+    deps = [
+        "@rattle//library/std",
+        "//quick_xml",
+        "//xml_attr",
+        "//xml_writer",
+    ],
+    o3 = True,
+)

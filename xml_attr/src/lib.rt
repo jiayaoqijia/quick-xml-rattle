@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+fn split(xs: &[u8], mode: u8) -> (&[u8], &[u8])
+    ensures exact { (result.0.now, result.1.now) ≡ specs.split xs.now mode }
+    ensures size { length result.0.now + length result.1.now ≡ length xs.now }
+{ xs.split_at(xml_scan::find(xs, mode)) }
+
+/// Qualified name and unconsumed attribute bytes of Start or Empty.
+pub fn name(xs: &[u8]) -> (&[u8], &[u8])
+    ensures { (result.0.now, result.1.now) ≡ specs.split xs.now 6 }
+{ split(xs, 6) }
+
+pub fn skip(xs: &[u8]) -> &[u8]
+    ensures exact { result.now ≡ specs.skip xs.now }
+    ensures size { length result.now ≤ length xs.now }
+{ split(xs, 7).1 }
+
+/// Prefix and local part. Unprefixed names have an empty prefix.
+pub fn qname(xs: &[u8]) -> (&[u8], &[u8])
+    ensures { (result.0.now, result.1.now) ≡ specs.qname xs.now }
+{
+    let (p, r) = split(xs, 9);
+    if r.is_empty() { return (&[], xs); }
+    (p, r.split_at(1).1)
+}
+
+fn quoted(xs: &[u8]) -> Option<(&[u8], &[u8])>
+    ensures exact { elim result [ None ↦ None | Some p ↦ Some (p.0.now, p.1.now) ] ≡ specs.quoted xs.now }
+    ensures progress { (p : _) → result ≡ Some p → length p.1.now < length xs.now }
+{
+    if xs.is_empty() { return None; }
+    let q = xs[0];
+    if q != 34 && q != 39 { return None; }
+    let (v, r) = split(xs.split_at(1).1, q);
+    if r.is_empty() { return None; }
+    Some((v, r.split_at(1).1))
+}
+
+/// Consume one space-separated key, '=', and a quoted value. The value
+/// stays escaped. A whitespace-only suffix marks the end of the list.
+pub fn attribute(xs: &[u8]) -> Option<(&[u8], &[u8], &[u8])>
+    ensures exact {
+        elim result [ None ↦ None | Some p ↦ Some (p.0.now, p.1.now, p.2.now) ] ≡ specs.attribute xs.now
+    }
+    ensures progress { (p : _) → result ≡ Some p → (0 < length p.0.now) × (length p.2.now < length xs.now) }
+{
+    let rest = skip(xs);
+    if rest.len() == xs.len() { return None; }
+    let (key, suffix) = split(rest, 8);
+    let r = skip(suffix);
+    if key.is_empty() || r.is_empty() || r[0] != 61 { return None; }
+    let (v, tail) = quoted(skip(r.split_at(1).1))?;
+    Some((key, v, tail))
+}

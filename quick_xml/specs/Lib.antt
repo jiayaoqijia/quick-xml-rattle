@@ -1,0 +1,58 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+use Rattle.xml_event.specs as lex
+use Rattle.xml_attr.specs as attr
+use Rattle.xml_ns.specs as ns
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub Stack : Type 0
+Stack = List Bytes
+abbrev pub State : Type 0
+State = Bytes × Stack
+
+abbrev pub matches : Stack → Bytes → Bool
+matches s raw =
+    not (eqb (length s) 0) && list_eq eqb (attr.split (get_or s (length s - 1) []) 6).0 raw
+
+abbrev pub step : Stack → ℕ → Bytes → Stack × Bool
+step s kind raw =
+    cond (eqb kind 0) (s, eqb (length s) 0)
+    (cond (eqb kind 2)
+        (cond (matches s raw) (take (length s - 1) s, true) (s, false))
+    (cond (eqb kind 1 || eqb kind 3)
+        (cond (eqb (length (attr.split raw 6).0) 0) (s, false)
+          (cond (eqb kind 1) (s ++ [ raw ], true) (s, true))) (s, true)))
+
+abbrev pub read : State → State × Option (ℕ × Bytes)
+read s =
+    elim (lex.event s.0) [
+      | None ↦ (s, None)
+      | Some p ↦
+        let raw = lex.cut s.0 p.1 p.2 in
+        let t = step s.1 p.0 raw in
+        cond t.1 ((drop p.3 s.0, t.0), Some (p.0, raw)) (s, None)
+    ]
+
+abbrev pub namespace : Stack → Bytes → Bytes → Bool → Option Bytes
+namespace stack tag qualified attr_name = ns.resolve stack tag qualified attr_name
+
+abbrev pub ChunkEvent : Type 0
+ChunkEvent = ℕ × Bytes × ℕ
+
+abbrev pub chunk : Stack → Bytes → Bool → Stack × Option ChunkEvent
+chunk stack xs final =
+    elim (lex.event xs) [
+      | None ↦ (stack, cond final None (Some (11, [], 0)))
+      | Some p ↦
+        let raw = lex.cut xs p.1 p.2 in
+        let t = step stack p.0 raw in
+        cond (not final && (eqb p.0 0 || (eqb p.0 4 && eqb p.3 (length xs))))
+          (stack, Some (11, [], 0))
+          (cond t.1 (t.0, Some (p.0, raw, p.3)) (stack, None))
+    ]

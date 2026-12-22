@@ -1,0 +1,42 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use
+    Bool, List, None, Option, Some, [], cond, drop, eqb, false, leb, length, ltb, max, min, not, take, true, ℕ,
+    ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from native.List use get_or
+from Rattle.core.specs.Traits.Cmp use list_eq
+
+abbrev pub Bytes : Type 0
+Bytes = List ℕ
+
+abbrev pub ws : ℕ → Bool
+ws b = eqb b 32 || eqb b 9 || eqb b 10 || eqb b 13
+
+-- 0 text, 1 markup, 2 comment, 3 CDATA, 4 PI, 5 reference,
+-- 6 name, 7 skip whitespace, 8 attribute key, 9 prefix separator,
+-- 34 and 39 quoted values.
+abbrev pub stop : ℕ → ℕ → ℕ → Bool
+stop mode q b =
+    cond (eqb mode 0) (eqb b 60 || eqb b 38)
+    (cond (eqb mode 1) (eqb q 0 && eqb b 62)
+    (cond (eqb mode 2 || eqb mode 3) (eqb q 2 && eqb b 62)
+    (cond (eqb mode 4) (eqb q 1 && eqb b 62)
+    (cond (eqb mode 5) (eqb b 59 || eqb b 60 || eqb b 38)
+    (cond (eqb mode 6) (ws b)
+    (cond (eqb mode 7) (not (ws b))
+    (cond (eqb mode 8) (ws b || eqb b 61)
+    (cond (eqb mode 9) (eqb b 58) (eqb b mode)))))))))
+
+abbrev pub update : ℕ → ℕ → ℕ → ℕ
+update mode q b =
+    cond (eqb mode 1)
+        (cond (eqb q 0) (cond (eqb b 34 || eqb b 39) b 0) (cond (eqb b q) 0 q))
+    (cond (eqb mode 4) (cond (eqb b 63) 1 0)
+    (cond ((eqb mode 2 && eqb b 45) || (eqb mode 3 && eqb b 93))
+        (cond (eqb q 0) 1 2) 0))
+
+abbrev pub run : ℕ → ℕ → ℕ → Bytes → ℕ
+run mode q i [] = i
+run mode q i (b ∷ bs) = cond (stop mode q b) i (run mode (update mode q b) (i + 1) bs)
+
+abbrev pub find : Bytes → ℕ → ℕ
+find xs mode = run mode 0 0 xs

@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+use xml_scan::find;
+
+pub fn starts(xs: &[u8], p: &[u8]) -> bool
+    ensures { result ≡ specs.starts xs.now p.now }
+{
+    xs.len() >= p.len() && xs.split_at(p.len()).0 == p
+}
+
+pub fn cut(xs: &[u8], a: usize, b: usize) -> &[u8]
+    requires { (a ≤ b) × (b ≤ length xs.now) }
+    ensures { result.now ≡ specs.cut xs.now a b }
+{ xs.split_at(a).1.split_at(b - a).0 }
+
+fn prefix(xs: &[u8]) -> u8
+    ensures { result ≡ specs.prefix xs.now }
+    ensures zero { result ≡ 0 → length xs.now ≡ 0 }
+    ensures nonzero { 0 < result → 0 < length xs.now }
+    ensures range { result ≤ 10 ⊎ result ≡ 255 }
+{
+    if xs.is_empty() { return 0; }
+    if xs[0] == 38 { return 9; }
+    if xs[0] != 60 { return 4; }
+    if starts(xs, b"</") { return 2; }
+    if starts(xs, b"<!--") { return 6; }
+    if starts(xs, b"<![CDATA[") { return 5; }
+    if starts(xs, b"<!DOCTYPE ") { return 10; }
+    if starts(xs, b"<!") { return 255; }
+    if starts(xs, b"<?xml") && xs.len() > 5 && xml_scan::whitespace(xs[5]) { return 7; }
+    if starts(xs, b"<?") { return 8; }
+    1
+}
+
+fn delimited(xs: &[u8], kind: u8, start: usize, mode: u8, trim: usize)
+    -> Option<(u8, usize, usize, usize)>
+    ensures exact { result ≡ specs.delimited xs.now kind start mode trim }
+    ensures bounds { (p : _) → result ≡ Some p → (p.0 ≡ kind) × (p.1 ≤ p.2) × (p.2 < p.3) × (p.3 ≤ length xs.now) }
+{
+    if xs.len() < start { return None; }
+    let i = find(xs.split_at(start).1, mode);
+    if i < trim || start + i >= xs.len() { return None; }
+    Some((kind, start, start + i - trim, start + i + 1))
+}
+
+fn tag(xs: &[u8], closing: bool) -> Option<(u8, usize, usize, usize)>
+    ensures exact { result ≡ specs.tag xs.now closing }
+    ensures bounds { (p : _) → result ≡ Some p → (0 < p.0) × (p.0 ≤ 3) × (p.1 < p.2) × (p.2 < p.3) × (p.3 ≤ length xs.now) }
+{
+    let a = if closing { 2usize } else { 1usize };
+    if xs.len() < a { return None; }
+    let b = a + find(xs.split_at(a).1, 1);
+    if b >= xs.len() || b == a { return None; }
+    if closing {
+        let raw = cut(xs, a, b);
+        let n = find(raw, 6);
+        if n == 0 || n + find(raw.split_at(n).1, 7) != raw.len() { return None; }
+        return Some((2, a, a + n, b + 1));
+    }
+    if xs[b - 1] == 47 {
+        if b == a + 1 { return None; }
+        return Some((3, a, b - 1, b + 1));
+    }
+    Some((1, a, b, b + 1))
+}
+
+fn reference(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
+    requires { 0 < length xs.now }
+    ensures exact { result ≡ specs.reference xs.now }
+    ensures bounds { (p : _) → result ≡ Some p → (p.0 ≡ 9) × (p.1 < p.2) × (p.2 < p.3) × (p.3 ≤ length xs.now) }
+{
+    let b = 1 + find(xs.split_at(1).1, 5);
+    if b >= xs.len() || b == 1 || xs[b] != 59 { return None; }
+    Some((9, 1, b, b + 1))
+}
+
+/// Event kind, payload start, exclusive payload end and consumed length.
+/// Non-EOF events always consume at least one input byte.
+pub fn event(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
+    ensures exact { result ≡ specs.event xs.now }
+    ensures bounds { (p : _) → result ≡ Some p → (p.1 ≤ p.2) × (p.2 ≤ p.3) × (p.3 ≤ length xs.now) }
+    ensures progress { (p : _) → result ≡ Some p → 0 < length xs.now → 0 < p.3 }
+    ensures kind { (p : _) → result ≡ Some p → p.0 ≤ 10 }
+    ensures eof { (p : _) → result ≡ Some p → p.0 ≡ 0 → length xs.now ≡ 0 }
+{
+    let kind = prefix(xs);
+    if kind == 0 { return Some((0, 0, 0, 0)); }
+    if kind == 4 {
+        let n = find(xs, 0);
+        if n == 0 { return None; }
+        return Some((4, 0, n, n));
+    }
+    if kind == 9 { return reference(xs); }
+    if kind == 5 { return delimited(xs, kind, 9, 3, 2); }
+    if kind == 6 { return delimited(xs, kind, 4, 2, 2); }
+    if kind == 7 || kind == 8 { return delimited(xs, kind, 2, 4, 1); }
+    if kind == 10 { return delimited(xs, kind, 10, 1, 0); }
+    if kind == 255 { return None; }
+    tag(xs, kind == 2)
+}

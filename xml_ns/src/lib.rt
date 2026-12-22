@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+#![targets("x86_64-linux")]
+#![total]
+
+use xml_attr::{attribute, name, qname};
+
+fn copy(xs: &[u8]) -> Vec<u8>
+    ensures { result ≡ xs.now }
+{
+    let mut out = Vec::new();
+    out.extend_from_slice(xs);
+    out
+}
+
+fn declaration(key: &[u8], prefix: &[u8]) -> bool
+    ensures { result ≡ specs.declaration key.now prefix.now }
+{
+    if prefix.is_empty() { return key == b"xmlns"; }
+    let (p, k) = qname(key);
+    p == b"xmlns" && k == prefix
+}
+
+fn find(xs: &[u8], prefix: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.find xs.now xs.now prefix.now }
+{
+    let mut rest = xs;
+    for &fuel in xs {
+        let (key, value, tail) = attribute(rest)?;
+        if declaration(key, prefix) { return Some(copy(value)); }
+        rest = tail;
+    }
+    None
+}
+
+fn on_tag(tag: &[u8], prefix: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.on_tag tag.now prefix.now }
+{ find(name(tag).1, prefix) }
+
+fn replace(old: Option<Vec<u8>>, value: Option<Vec<u8>>) -> Option<Vec<u8>>
+    ensures { result ≡ specs.replace old value }
+{ match value { None => old, Some(v) => Some(v) } }
+
+fn lookup(stack: &[Vec<u8>], tag: &[u8], prefix: &[u8]) -> Option<Vec<u8>>
+    ensures { result ≡ specs.lookup stack.now tag.now prefix.now }
+{
+    let mut acc = None;
+    for item in stack {
+        acc = replace(acc, on_tag(item.as_slice(), prefix));
+    }
+    replace(acc, on_tag(tag, prefix))
+}
+
+/// Resolve an element or attribute on a Start or Empty event.
+/// The most local declaration wins, including an empty undeclaration.
+/// Attribute values stay escaped. Assumes well-formed namespace declarations.
+pub fn resolve(stack: &[Vec<u8>], tag: &[u8], qualified: &[u8], attr: bool) -> Option<Vec<u8>>
+    ensures exact { result ≡ specs.resolve stack.now tag.now qualified.now attr }
+{
+    let prefix = qname(qualified).0;
+    if prefix == b"xml" { return Some(copy(b"http://www.w3.org/XML/1998/namespace")); }
+    if prefix == b"xmlns" {
+        return Some(copy(b"http://www.w3.org/2000/xmlns/"));
+    }
+    if attr && prefix.is_empty() { return None; }
+    let value = lookup(stack, tag, prefix)?;
+    if value.is_empty() { return None; }
+    Some(value)
+}

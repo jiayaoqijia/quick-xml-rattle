@@ -1,0 +1,17 @@
+-- SPDX-License-Identifier: GPL-3.0-only
+from RattleGenerated.Prelude use ThisTarget, None, ◌≡◌
+mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
+use Rattle.xml_ns.crate.given {𝓁} as ask
+use Rattle.xml_ns.specs as spec
+
+abbrev pub find : ask.find-given
+find = record {
+    loop-fuel = λ now. spec.find now.fuel-iterator now.rest.now now.prefix.now ≡
+        spec.find now.xs.now now.xs.now now.prefix.now;
+}
+
+abbrev pub lookup : ask.lookup-given
+lookup = record {
+    loop-item = λ now. spec.fold now.item-iterator now.prefix.now now.acc ≡
+        spec.fold now.stack.now now.prefix.now None;
+}
