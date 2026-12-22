@@ -27,7 +27,7 @@ prefix xs =
     (cond (starts xs [ 60, 47 ]) 2
     (cond (starts xs [ 60, 33, 45, 45 ]) 6
     (cond (starts xs [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ]) 5
-    (cond (starts xs [ 60, 33, 68, 79, 67, 84, 89, 80, 69, 32 ]) 10
+    (cond (starts xs [ 60, 33, 68, 79, 67, 84, 89, 80, 69 ]) 10
     (cond (starts xs [ 60, 33 ]) 255
     (cond (starts xs [ 60, 63, 120, 109, 108 ] && ltb 5 (length xs) && scan.ws (get_or xs 5 0)) 7
     (cond (starts xs [ 60, 63 ]) 8 1)))))))))
@@ -52,6 +52,13 @@ tag xs closing =
             (cond (eqb b (a + 1)) None (Some (3, a, b - 1, b + 1)))
             (Some (1, a, b, b + 1))))
 
+abbrev pub doctype : Bytes → Option Span
+doctype xs =
+    let a = 9 + scan.find (drop 9 xs) 7 in
+    let b = a + scan.find (drop a xs) 1 in
+    cond (leb (length xs) 9 || eqb a 9 || eqb b a || leb (length xs) b) None
+        (Some (10, a, b, b + 1))
+
 abbrev pub reference : Bytes → Option Span
 reference xs =
     let b = 1 + scan.find (drop 1 xs) 5 in
@@ -67,5 +74,5 @@ event xs =
     (cond (eqb kind 5) (delimited xs kind 9 3 2)
     (cond (eqb kind 6) (delimited xs kind 4 2 2)
     (cond (eqb kind 7 || eqb kind 8) (delimited xs kind 2 4 1)
-    (cond (eqb kind 10) (delimited xs kind 10 1 0)
+    (cond (eqb kind 10) (doctype xs)
     (cond (eqb kind 255) None (tag xs (eqb kind 2)))))))))

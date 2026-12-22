@@ -5,7 +5,7 @@ use quick_xml::{
     attribute, name, qname, ChunkReader, Reader, Writer, EMPTY, EOF, NEED_MORE, START,
 };
 
-fn segmented(input: &[u8], first: usize, step: usize) {
+fn segmented(input: &[u8], expected: &[u8], first: usize, step: usize) {
     let mut baseline = Reader::from_slice(input);
     let mut stream = ChunkReader::new();
     let mut writer = Writer::new();
@@ -37,7 +37,7 @@ fn segmented(input: &[u8], first: usize, step: usize) {
         assert_eq!(&input[start..], baseline.remaining());
         if tag == EOF {
             assert_eq!(start, input.len());
-            assert_eq!(writer.as_slice(), input);
+            assert_eq!(writer.as_slice(), expected);
             return;
         }
         assert!(n > 0);
@@ -59,11 +59,48 @@ fn main() {
     ] {
         let input = text.as_bytes();
         for boundary in 0..=input.len() {
-            segmented(input, boundary, input.len() + 1);
+            segmented(input, input, boundary, input.len() + 1);
             cases += 1;
         }
         for size in 1..=9 {
-            segmented(input, 0, size);
+            segmented(input, input, 0, size);
+            cases += 1;
+        }
+    }
+    // Whitespace after DOCTYPE is normalized by both readers. The writer
+    // rebuilds the declaration with a single space before its payload.
+    for (text, expected) in [
+        ("<!DOCTYPE\ta><a/>", "<!DOCTYPE a><a/>"),
+        ("<!DOCTYPE  a><a/>", "<!DOCTYPE a><a/>"),
+        ("<!DOCTYPE\na><a/>", "<!DOCTYPE a><a/>"),
+        ("<!DOCTYPE\ra><a/>", "<!DOCTYPE a><a/>"),
+        ("<!DOCTYPE\r\n \t  a  ><a/>", "<!DOCTYPE a  ><a/>"),
+        ("<!DOCTYPE \t书><书/>", "<!DOCTYPE 书><书/>"),
+    ] {
+        let input = text.as_bytes();
+        for boundary in 0..=input.len() {
+            segmented(input, expected.as_bytes(), boundary, input.len() + 1);
+            cases += 1;
+        }
+        segmented(input, expected.as_bytes(), 0, 1);
+        cases += 1;
+    }
+    for text in [
+        "<!DOCTYPE>",
+        "<!DOCTYPE >",
+        "<!DOCTYPE   >",
+        "<!DOCTYPE\t>",
+        "<!DOCTYPE\n \r\t>",
+    ] {
+        let input = text.as_bytes();
+        for boundary in 0..=input.len() {
+            let mut stream = ChunkReader::new();
+            assert_eq!(
+                stream.read_chunk(&input[..boundary], false),
+                Some((NEED_MORE, &b""[..], 0))
+            );
+            assert_eq!(stream.read_chunk(input, true), None);
+            assert_eq!(stream.depth(), 0);
             cases += 1;
         }
     }

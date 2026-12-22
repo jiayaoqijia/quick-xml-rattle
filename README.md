@@ -59,10 +59,12 @@ loop {
 | 5 CDATA, 6 COMMENT | Content without delimiters |
 | 7 DECL, 8 PI | Content between the processing instruction delimiters |
 | 9 GENERAL_REF | Spelling between the ampersand and semicolon |
-| 10 DOC_TYPE | Simple declaration body after `<!DOCTYPE ` |
+| 10 DOC_TYPE | Nonempty simple declaration body after `<!DOCTYPE` and XML whitespace |
 | 11 NEED_MORE | Chunk reader only, zero bytes consumed |
 
 `Reader::read_event` returns `None` on an error and leaves the cursor and open tags unchanged. Stop on error. At EOF it returns the EOF event again.
+
+The reader strips the full run of XML whitespace between `<!DOCTYPE` and the name. It rejects a missing name when the declaration body is empty or all whitespace. The writer emits one space before the payload. This normalization and trimming whitespace on end tags can change the spelling of the original bytes.
 
 For streaming, call `ChunkReader::read_chunk(buffer, last)` and consume exactly the returned byte count. On NEED_MORE, keep all unconsumed bytes and append more input. Set last only when no further bytes will arrive. The final text run waits for a delimiter or the last input. The reader may defer errors until then. See [the split tests](tests/chunk_test/src/main.rs).
 
@@ -82,7 +84,7 @@ The contracts define a byte-level profile. Conformance to the XML recommendation
 
 ## What is tested
 
-The [Rust oracle](tests/oracle/src/main.rs) pins quick-xml 0.43.0. It compares 2,892 documents and fragments including 21,077 events, 14,413 raw attributes, resolved element and attribute namespaces, and complete writer output. Additional tests cover two-way splits, small chunks, malformed input and stable failure.
+The [Rust oracle](tests/oracle/src/main.rs) pins quick-xml 0.43.0. It compares 2,898 documents and fragments including 21,095 events, 14,413 raw attributes, resolved element and attribute namespaces, and complete writer output. It also checks five missing-name errors for DOCTYPE. Additional tests cover two-way splits, small chunks, malformed input and stable failure.
 
 ## Limits
 

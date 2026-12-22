@@ -11,8 +11,17 @@ fn field<'a>(input: &mut &'a [u8]) -> &'a [u8] {
 fn main() {
     let path = std::env::args().nth(1).expect("vector file");
     let buf = std::fs::read(path).unwrap();
-    assert_eq!(&buf[..4], b"QXE2");
-    let mut data = &buf[4..];
+    assert_eq!(&buf[..4], b"QXE3");
+    let errors = u32::from_le_bytes(buf[4..8].try_into().unwrap());
+    assert_eq!(errors, 5);
+    let mut data = &buf[8..];
+    for _ in 0..errors {
+        let input = field(&mut data);
+        let mut reader = Reader::from_slice(input);
+        assert_eq!(reader.read_event(), None);
+        assert_eq!(reader.remaining(), input);
+        assert_eq!(reader.depth(), 0);
+    }
     let mut documents = 0;
     let mut events = 0;
     let mut attrs = 0;
@@ -68,6 +77,7 @@ fn main() {
         assert_eq!(writer.as_slice(), field(&mut data));
         documents += 1;
     }
-    assert_eq!(documents, 2892);
-    println!("vector_test: {documents} passed, 0 failed ({events} events, {attrs} attributes)");
+    assert_eq!(documents, 2898);
+    let total = documents + errors;
+    println!("vector_test: {total} passed, 0 failed ({documents} valid, {errors} errors, {events} events, {attrs} attributes)");
 }

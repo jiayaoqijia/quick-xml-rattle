@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Generate portable binary event fixtures using the published Rust crate.
-use quick_xml::{events::Event, name::ResolveResult, NsReader, Writer};
+use quick_xml::{
+    errors::{Error, IllFormedError},
+    events::Event,
+    name::ResolveResult,
+    NsReader, Writer,
+};
 use std::io::{self, Write};
 
 fn field(out: &mut Vec<u8>, data: &[u8]) {
@@ -57,7 +62,23 @@ fn sample(out: &mut Vec<u8>, xml: &str) {
 }
 
 fn main() {
-    let mut out = b"QXE2".to_vec();
+    let mut out = b"QXE3".to_vec();
+    let missing = [
+        "<!DOCTYPE>",
+        "<!DOCTYPE >",
+        "<!DOCTYPE   >",
+        "<!DOCTYPE\t>",
+        "<!DOCTYPE\n \r\t>",
+    ];
+    out.extend(u32::try_from(missing.len()).unwrap().to_le_bytes());
+    for input in missing {
+        let mut reader = NsReader::from_str(input);
+        assert!(matches!(
+            reader.read_event(),
+            Err(Error::IllFormed(IllFormedError::MissingDoctypeName))
+        ));
+        field(&mut out, input.as_bytes());
+    }
     for input in [
         "",
         "<a/>",
@@ -66,6 +87,12 @@ fn main() {
         "<p><![CDATA[]]><!----></p>",
         "<?xml version='1.0'?><a><?xml-stylesheet href='x'?></a>",
         "<!DOCTYPE a><a/>",
+        "<!DOCTYPE\ta><a/>",
+        "<!DOCTYPE  a><a/>",
+        "<!DOCTYPE\na><a/>",
+        "<!DOCTYPE\ra><a/>",
+        "<!DOCTYPE\r\n \t  a  ><a/>",
+        "<!DOCTYPE \t书><书/>",
         "<a><a><a/></a></a>",
         "<a xmlns='urn:one'><b xmlns='urn:two'><c xmlns='' k='v'/><d/></b><e/></a>",
         "<x:r xmlns:x='urn:outer'><a xmlns:x='urn:inner' x:id='1'><x:b/></a><x:c/></x:r>",

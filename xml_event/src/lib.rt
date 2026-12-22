@@ -27,7 +27,7 @@ fn prefix(xs: &[u8]) -> u8
     if starts(xs, b"</") { return 2; }
     if starts(xs, b"<!--") { return 6; }
     if starts(xs, b"<![CDATA[") { return 5; }
-    if starts(xs, b"<!DOCTYPE ") { return 10; }
+    if starts(xs, b"<!DOCTYPE") { return 10; }
     if starts(xs, b"<!") { return 255; }
     if starts(xs, b"<?xml") && xs.len() > 5 && xml_scan::whitespace(xs[5]) { return 7; }
     if starts(xs, b"<?") { return 8; }
@@ -66,6 +66,20 @@ fn tag(xs: &[u8], closing: bool) -> Option<(u8, usize, usize, usize)>
     Some((1, a, b, b + 1))
 }
 
+/// XML requires whitespace before the root name. Exclude the whole
+/// separator, preserving any whitespace following the name.
+fn doctype(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
+    ensures exact { result ≡ specs.doctype xs.now }
+    ensures bounds { (p : _) → result ≡ Some p → (p.0 ≡ 10) × (9 < p.1) × (p.1 < p.2) × (p.2 < p.3) × (p.3 ≤ length xs.now) }
+{
+    if xs.len() <= 9 { return None; }
+    let start = 9 + find(xs.split_at(9).1, 7);
+    if start == 9 { return None; }
+    let end = start + find(xs.split_at(start).1, 1);
+    if end == start || end >= xs.len() { return None; }
+    Some((10, start, end, end + 1))
+}
+
 fn reference(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
     requires { 0 < length xs.now }
     ensures exact { result ≡ specs.reference xs.now }
@@ -96,7 +110,7 @@ pub fn event(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
     if kind == 5 { return delimited(xs, kind, 9, 3, 2); }
     if kind == 6 { return delimited(xs, kind, 4, 2, 2); }
     if kind == 7 || kind == 8 { return delimited(xs, kind, 2, 4, 1); }
-    if kind == 10 { return delimited(xs, kind, 10, 1, 0); }
+    if kind == 10 { return doctype(xs); }
     if kind == 255 { return None; }
     tag(xs, kind == 2)
 }
