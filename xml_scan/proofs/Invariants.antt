@@ -12,3 +12,12 @@ find = record {
       ((suffix : spec.Bytes) → spec.run now.mode now.q now.i (now.b-iterator ++ suffix) ≡
           spec.find (now.xs.now ++ suffix) now.mode);
 }
+
+abbrev pub declaration_end : ask.declaration_end-given
+declaration_end = record {
+    loop-b = λ now.
+      (now.i + length now.b-iterator ≡ length now.xs.now) ×
+      (spec.declaration now.q now.i now.b-iterator ≡ spec.declaration_end now.xs.now) ×
+      ((suffix : spec.Bytes) → spec.declaration now.q now.i (now.b-iterator ++ suffix) ≡
+          spec.declaration_end (now.xs.now ++ suffix));
+}

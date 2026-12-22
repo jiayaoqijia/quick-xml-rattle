@@ -148,7 +148,7 @@ impl ChunkReader {
         let span = xml_event::event(xs);
         let (kind, a, b, end) = match span {
             None => {
-                if last { return None; }
+                if last || xml_event::subset(xs) { return None; }
                 return Some((NEED_MORE, &[], 0));
             }
             Some(p) => p,
@@ -332,4 +332,12 @@ impl NsReader {
             }
         }
     }
+}
+
+impl NsReader {
+    /// Resolve all keys in source order on the current START or EMPTY.
+    /// Prefer this to repeated single-key lookups when reading every key.
+    pub fn resolve_attributes(&self, tag: &[u8]) -> Option<Vec<(u8, Vec<u8>)>>
+        ensures exact { result ≡ specs.attribute_uris self.now.0 tag.now }
+    { xml_scope::attributes(self.stack.as_slice(), tag) }
 }

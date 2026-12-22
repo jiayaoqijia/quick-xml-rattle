@@ -29,7 +29,7 @@ prefix xs =
     (cond (starts xs [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ]) 5
     (cond (starts xs [ 60, 33, 68, 79, 67, 84, 89, 80, 69 ]) 10
     (cond (starts xs [ 60, 33 ]) 255
-    (cond (starts xs [ 60, 63, 120, 109, 108 ] && ltb 5 (length xs) && scan.ws (get_or xs 5 0)) 7
+    (cond (starts xs [ 60, 63, 120, 109, 108, 63, 62 ] || (starts xs [ 60, 63, 120, 109, 108 ] && ltb 5 (length xs) && scan.ws (get_or xs 5 0))) 7
     (cond (starts xs [ 60, 63 ]) 8 1)))))))))
 
 abbrev pub delimited : Bytes → ℕ → ℕ → ℕ → ℕ → Option Span
@@ -55,8 +55,8 @@ tag xs closing =
 abbrev pub doctype : Bytes → Option Span
 doctype xs =
     let a = 9 + scan.find (drop 9 xs) 7 in
-    let b = a + scan.find (drop a xs) 1 in
-    cond (leb (length xs) 9 || eqb a 9 || eqb b a || leb (length xs) b) None
+    let b = a + scan.declaration_end (drop a xs) in
+    cond (leb (length xs) 9 || eqb a 9 || eqb b a || leb (length xs) b || not (eqb (get_or xs b 0) 62)) None
         (Some (10, a, b, b + 1))
 
 abbrev pub reference : Bytes → Option Span
@@ -85,4 +85,11 @@ incomplete xs =
          starts [ 60, 33, 91, 67, 68, 65, 84, 65, 91 ] xs ||
          starts [ 60, 33, 68, 79, 67, 84, 89, 80, 69 ] xs)
     (cond (eqb kind 9) (eqb (scan.find (drop 1 xs) 5) (length (drop 1 xs)))
-    (cond (eqb kind 1 || eqb kind 2 || eqb kind 10) (eqb (scan.find xs 1) (length xs)) true))
+    (cond (eqb kind 10) (eqb (scan.declaration_end xs) (length xs))
+    (cond (eqb kind 1 || eqb kind 2) (eqb (scan.find xs 1) (length xs)) true)))
+
+abbrev pub subset : Bytes → Bool
+subset xs =
+    let i = scan.declaration_end xs in
+    starts xs [ 60, 33, 68, 79, 67, 84, 89, 80, 69 ] &&
+    ltb i (length xs) && eqb (get_or xs i 0) 91

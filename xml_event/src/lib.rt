@@ -29,7 +29,7 @@ fn prefix(xs: &[u8]) -> u8
     if starts(xs, b"<![CDATA[") { return 5; }
     if starts(xs, b"<!DOCTYPE") { return 10; }
     if starts(xs, b"<!") { return 255; }
-    if starts(xs, b"<?xml") && xs.len() > 5 && xml_scan::whitespace(xs[5]) { return 7; }
+    if starts(xs, b"<?xml?>") || (starts(xs, b"<?xml") && xs.len() > 5 && xml_scan::whitespace(xs[5])) { return 7; }
     if starts(xs, b"<?") { return 8; }
     1
 }
@@ -75,8 +75,8 @@ fn doctype(xs: &[u8]) -> Option<(u8, usize, usize, usize)>
     if xs.len() <= 9 { return None; }
     let start = 9 + find(xs.split_at(9).1, 7);
     if start == 9 { return None; }
-    let end = start + find(xs.split_at(start).1, 1);
-    if end == start || end >= xs.len() { return None; }
+    let end = start + xml_scan::declaration_end(xs.split_at(start).1);
+    if end == start || end >= xs.len() || xs[end] != 62 { return None; }
     Some((10, start, end, end + 1))
 }
 
@@ -130,8 +130,19 @@ pub fn incomplete(xs: &[u8]) -> bool
         let rest = xs.split_at(1).1;
         return find(rest, 5) == rest.len();
     }
-    if kind == 1 || kind == 2 || kind == 10 {
+    if kind == 10 { return xml_scan::declaration_end(xs) == xs.len(); }
+    if kind == 1 || kind == 2 {
         return find(xs, 1) == xs.len();
     }
     true
+}
+
+/// Return true on a recognized unsupported internal subset, including
+/// an unfinished subset. Quoted SYSTEM and PUBLIC identifiers are opaque.
+pub fn subset(xs: &[u8]) -> bool
+    ensures exact { result ≡ specs.subset xs.now }
+{
+    if !starts(xs, b"<!DOCTYPE") { return false; }
+    let i = xml_scan::declaration_end(xs);
+    i < xs.len() && xs[i] == 91
 }

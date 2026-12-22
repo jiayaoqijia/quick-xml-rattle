@@ -40,3 +40,11 @@ run mode q i (b ∷ bs) = cond (stop mode q b) i (run mode (update mode q b) (i 
 
 abbrev pub find : Bytes → ℕ → ℕ
 find xs mode = run mode 0 0 xs
+
+abbrev pub declaration : ℕ → ℕ → Bytes → ℕ
+declaration q i [] = i
+declaration q i (b ∷ rest) =
+    cond (eqb q 0 && (eqb b 62 || eqb b 91)) i (declaration (update 1 q b) (i + 1) rest)
+
+abbrev pub declaration_end : Bytes → ℕ
+declaration_end xs = declaration 0 0 xs

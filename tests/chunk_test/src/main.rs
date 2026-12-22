@@ -148,6 +148,14 @@ fn main() {
 fn checked() -> usize {
     use quick_xml::{validate, NsReader, BOUND, UNBOUND, UNKNOWN};
     let mut cases = 0;
+    // An unmatched quote leaves the framing layer waiting for the next
+    // chunk, even though the attribute checker rejects this tag directly.
+    let mut unfinished = NsReader::new(256, 4, 2);
+    let broken = b"<x a'bad='v'/>";
+    assert_eq!(unfinished.read_resolved(broken, false).unwrap().0, NEED_MORE);
+    assert_eq!(unfinished.read_resolved(broken, true), None);
+    assert_eq!(validate(b"x a'bad='v'", 2), None);
+    cases += 1;
     let mut narrow = NsReader::new(16, 1, 0);
     for (input, last, code) in [
         ("<a/>", true, quick_xml::NO_ERROR),
@@ -174,6 +182,12 @@ fn checked() -> usize {
     assert_eq!((open.3, open.4.as_slice()), (BOUND, &b"outer"[..]));
     assert_eq!((reader.depth(), reader.remaining_bindings()), (1, 1));
     for inner in [
+        "<r='v'/>",
+        "<x a'bad'='v'/>",
+        "<x 9key='v'/>",
+        "<x p:1='v'/>",
+        "<1/>",
+        "<x?/>",
         "<p:b k='1' k='2'/>",
         "<p:b a=b xmlns:p='inner'/>",
         "<p:b xmlns:p='inner' xmlns:p='other'/>",

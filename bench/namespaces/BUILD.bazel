@@ -1,0 +1,13 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "namespaces",
+    deps = [
+        "@rattle//library/std",
+        "//quick_xml",
+        "//xml_attr",
+        "//xml_writer",
+        "//xml_scope",
+    ],
+    o3 = True,
+)

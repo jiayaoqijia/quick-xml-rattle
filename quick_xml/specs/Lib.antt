@@ -49,7 +49,7 @@ ChunkEvent = ℕ × Bytes × ℕ
 abbrev pub chunk : Stack → Bytes → Bool → Stack × Option ChunkEvent
 chunk stack xs final =
     elim (lex.event xs) [
-      | None ↦ (stack, cond final None (Some (11, [], 0)))
+      | None ↦ (stack, cond (final || lex.subset xs) None (Some (11, [], 0)))
       | Some p ↦
         let raw = lex.cut xs p.1 p.2 in
         let t = step stack p.0 raw in
@@ -155,3 +155,6 @@ reason s xs final =
 abbrev pub succeeds : Context → Bytes → Bool → Bool
 succeeds s xs final =
     elim (checked s xs final).1 [ None ↦ false | Some p ↦ true ]
+
+abbrev pub attribute_uris : Stack → Bytes → Option scope.Names
+attribute_uris stack tag = scope.attributes stack tag

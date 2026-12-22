@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: GPL-3.0-only
-from RattleGenerated.Prelude use ThisTarget, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use ThisTarget, true, ◌≡◌, ◌≤◌
 mod invariants {𝓁} ⦃this_target : ThisTarget⦄ where
 use Rattle.xml_scope.crate.given {𝓁} as ask
 use Rattle.xml_scope.specs as spec
@@ -14,4 +14,15 @@ abbrev pub validate : ask.validate-given
 validate = record {
     loop-fuel = λ now. (now.left ≤ now.limit) ×
         (spec.check now.fuel-iterator now.rest.now now.left ≡ spec.validate now.tag.now now.limit);
+}
+
+abbrev pub valid : ask.valid-given
+valid = record {
+    loop-b = λ now. spec.valid now.b-iterator now.first ≡ spec.valid now.xs.now true;
+}
+
+abbrev pub attributes : ask.attributes-given
+attributes = record {
+    loop-fuel = λ now. spec.collect now.stack.now now.tag.now now.fuel-iterator now.rest.now now.out ≡
+        spec.attributes now.stack.now now.tag.now;
 }

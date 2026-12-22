@@ -25,11 +25,24 @@ element stack kind raw =
     cond (eqb kind 1 || eqb kind 3) (resolve stack raw (attr.split raw 6).0 false)
     (cond (eqb kind 2) (resolve stack [] raw false) (0, []))
 
+-- ASCII NCName punctuation and first-byte rules. Non-ASCII input is
+-- assumed to contain admissible XML name characters.
+abbrev pub initial : ℕ → Bool
+initial b =
+    (leb 65 b && leb b 90) || (leb 97 b && leb b 122) || eqb b 95 || leb 128 b
+
+abbrev pub valid : Bytes → Bool → Bool
+valid [] first = true
+valid (b ∷ more) first =
+    (initial b || (not first && (eqb b 45 || eqb b 46 || (leb 48 b && leb b 57)))) &&
+    valid more false
+
 abbrev pub shape : Bytes → Bool
 shape key =
     let local = (attr.qname key).1 in
     not (eqb (length key) 0 || eqb (get_or key 0 0) 58) &&
-    not (eqb (length local) 0) && eqb (scan.find local 9) (length local)
+    not (eqb (length local) 0) && eqb (scan.find local 9) (length local) &&
+    valid (attr.qname key).0 true && valid local true
 
 abbrev pub charge : Bytes → Bytes → ℕ → Option ℕ
 charge key value left =
@@ -65,3 +78,23 @@ abbrev pub validate : Bytes → ℕ → Option ℕ
 validate tag limit =
     let q = attr.split tag 6 in
     cond (shape q.0) (check q.1 q.1 limit) None
+
+abbrev pub Names : Type 0
+Names = List (ℕ × Bytes)
+
+abbrev pub collect : List Bytes → Bytes → Bytes → Bytes → Names → Option Names
+collect stack tag [] xs acc = cond (eqb (length (attr.skip xs)) 0) (Some acc) None
+collect stack tag (f ∷ fuel) xs acc =
+    cond (eqb (length (attr.skip xs)) 0) (Some acc)
+    (elim (attr.attribute xs) [
+      | None ↦ None
+      | Some p ↦ collect stack tag fuel p.2 (acc ++ [ resolve stack tag p.0 true ])
+    ])
+
+abbrev pub attributes : List Bytes → Bytes → Option Names
+attributes stack tag =
+    let xs = (attr.split tag 6).1 in
+    elim (validate tag 18446744073709551615) [
+      | None ↦ None
+      | Some k ↦ collect stack tag xs xs []
+    ]

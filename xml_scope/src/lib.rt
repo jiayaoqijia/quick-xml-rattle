@@ -35,8 +35,8 @@ fn shape(key: &[u8]) -> bool
     ensures { result ≡ specs.shape key.now }
 {
     if key.is_empty() || key[0] == 58 { return false; }
-    let local = qname(key).1;
-    !local.is_empty() && xml_scan::find(local, 9) == local.len()
+    let (prefix, local) = qname(key);
+    !local.is_empty() && xml_scan::find(local, 9) == local.len() && valid(prefix) && valid(local)
 }
 
 fn charge(key: &[u8], value: &[u8], left: usize) -> Option<usize>
@@ -88,4 +88,41 @@ pub fn validate(tag: &[u8], limit: usize) -> Option<usize>
         rest = next;
     }
     if skip(rest).is_empty() { Some(left) } else { None }
+}
+
+fn initial(b: u8) -> bool
+    ensures { result ≡ specs.initial b }
+{
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+fn valid(xs: &[u8]) -> bool
+    ensures { result ≡ specs.valid xs.now true }
+{
+    let mut first = true;
+    for &b in xs {
+        if !initial(b) && (first || (b != 45 && b != 46 && !(b >= 48 && b <= 57))) {
+            return false;
+        }
+        first = false;
+    }
+    true
+}
+
+/// Resolve all lexical attribute keys in source order with one validation
+/// pass. This avoids rechecking all duplicates separately for every key.
+pub fn attributes(stack: &[Vec<u8>], tag: &[u8]) -> Option<Vec<(u8, Vec<u8>)>>
+    ensures exact { result ≡ specs.attributes stack.now tag.now }
+{
+    validate(tag, 18446744073709551615usize)?;
+    let attrs = name(tag).1;
+    let mut rest = attrs;
+    let mut out = Vec::new();
+    for &fuel in attrs {
+        if skip(rest).is_empty() { return Some(out); }
+        let (key, _, next) = attribute(rest)?;
+        out.push(resolve(stack, tag, key, true));
+        rest = next;
+    }
+    if skip(rest).is_empty() { Some(out) } else { None }
 }

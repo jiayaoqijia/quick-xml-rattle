@@ -52,3 +52,22 @@ pub fn find(xs: &[u8], mode: u8) -> usize
     }
     i
 }
+
+/// First unquoted '>' or '[' in a DOCTYPE declaration. The latter marks
+/// an unsupported internal subset, never the start of a second event.
+pub fn declaration_end(xs: &[u8]) -> usize
+    ensures exact { result ≡ specs.declaration_end xs.now }
+    ensures bound { result ≤ length xs.now }
+    ensures stable {
+        (suffix : specs.Bytes) → result < length xs.now → specs.declaration_end (xs.now ++ suffix) ≡ result
+    }
+{
+    let mut i = 0usize;
+    let mut q = 0u8;
+    for &b in xs {
+        if q == 0 && (b == 62 || b == 91) { return i; }
+        q = update(1, q, b);
+        i += 1;
+    }
+    i
+}

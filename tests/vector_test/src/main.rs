@@ -81,11 +81,76 @@ fn escaping(data: &mut &[u8]) -> usize {
     n
 }
 
+// The pinned lexer returns a single DocType for the first three inputs,
+// rejects the next three truncations and emits an empty GeneralRef for &;.
+// This profile refuses all seven without exposing part of a declaration.
+fn unsupported(data: &mut &[u8]) -> usize {
+    for index in 0..7 {
+        let input = field(data);
+        let marker = if index < 6 {
+            input.iter().position(|&b| b == b'[').unwrap()
+        } else {
+            assert_eq!(input, b"&;");
+            1
+        };
+        let mut reader = Reader::from_slice(input);
+        assert_eq!(reader.read_event(), None);
+        assert_eq!(reader.remaining(), input);
+        for split in 0..=input.len() {
+            let mut checked = NsReader::new(4096, 8, 4);
+            let mut raw = quick_xml::ChunkReader::new();
+            let first = &input[..split];
+            if split <= marker {
+                assert_eq!(checked.read_resolved(first, false).unwrap().0, NEED_MORE);
+                assert_eq!(raw.read_chunk(first, false).unwrap().0, NEED_MORE);
+            } else {
+                assert_eq!(checked.read_resolved(first, false), None);
+                if index < 6 {
+                    assert_eq!(raw.read_chunk(first, false), None);
+                }
+            }
+            if split > 0 {
+                assert_eq!(checked.read_resolved(first, true), None);
+                assert_eq!(raw.read_chunk(first, true), None);
+            }
+            let prior = checked.remaining_budget();
+            assert_eq!(checked.read_resolved(input, true), None);
+            assert_eq!(checked.diagnose(input, true), quick_xml::MALFORMED_EVENT);
+            assert_eq!(checked.remaining_budget(), prior);
+            assert_eq!(raw.read_chunk(input, true), None);
+            assert_eq!((checked.depth(), raw.depth()), (0, 0));
+        }
+    }
+    7
+}
+
+fn nested_error(input: &[u8]) {
+    let mut reader = NsReader::new(16_000_000, 64, DEFAULT_MAX_NAMESPACE_BINDINGS);
+    let opening = b"<q:outer xmlns:q='urn:test'>";
+    let (kind, payload, _, binding, uri) = reader.read_resolved(opening, false).unwrap();
+    assert_eq!((kind, binding, uri.as_slice()), (START, BOUND, &b"urn:test"[..]));
+    let mut writer = Writer::new();
+    assert!(writer.write_bounded(kind, payload, opening.len()));
+    for n in 0..input.len() {
+        let (kind, _, used, _, _) = reader.read_resolved(&input[..n], false).unwrap();
+        assert_eq!((kind, used), (NEED_MORE, 0));
+    }
+    let before = reader.remaining_budget();
+    for last in [false, true] {
+        assert_eq!(reader.read_resolved(input, last), None);
+        assert_ne!(reader.diagnose(input, last), quick_xml::NO_ERROR);
+        assert_eq!(reader.remaining_budget(), before);
+        assert_eq!((reader.depth(), reader.remaining_bindings()), (1, 127));
+        assert_eq!(writer.as_slice(), opening);
+    }
+}
+
 fn errors(data: &mut &[u8], expected: usize, missing: bool) -> usize {
     let n = number(data);
     assert_eq!(n, expected);
     for index in 0..n {
         let input = field(data);
+        nested_error(input);
         if missing {
             let mut reader = Reader::from_slice(input);
             assert_eq!(reader.read_event(), None);
@@ -129,11 +194,12 @@ fn baseline<'a>(input: &'a [u8], data: &mut &'a [u8]) -> (Vec<Expected<'a>>, &'a
     let mut trace = Vec::new();
     loop {
         let kind = byte(data);
+        let consumed = number(data);
         let payload = field(data);
         let resolution = namespace(data);
         let before = reader.remaining().len();
         assert_eq!(reader.read_event(), Some((kind, payload)));
-        let consumed = before - reader.remaining().len();
+        assert_eq!(before - reader.remaining().len(), consumed, "upstream byte position");
         assert_eq!(consumed == 0, kind == EOF);
         assert!(writer.write_event(kind, payload));
         let mut attrs = Vec::new();
@@ -202,10 +268,15 @@ fn segmented(input: &[u8], trace: &[Expected], output: &[u8], width: usize, empt
         assert_eq!(reader.depth(), expected.depth);
         if tag == START || tag == EMPTY {
             let mut rest = name(raw).1;
-            for &(key, val, binding) in &expected.attrs {
+            let resolved = reader.resolve_attributes(raw).unwrap();
+            assert_eq!(resolved.len(), expected.attrs.len());
+            for (&(key, val, binding), (state, uri)) in expected.attrs.iter().zip(resolved) {
                 let (k, v, tail) = attribute(rest).unwrap();
                 assert_eq!((k, v), (key, val));
-                let (state, uri) = reader.resolve_attribute(raw, k).unwrap();
+                if expected.attrs.len() <= 8 {
+                    let (single, name) = reader.resolve_attribute(raw, k).unwrap();
+                    assert_eq!((single, name.as_slice()), binding);
+                }
                 assert_eq!((state, uri.as_slice()), binding);
                 rest = tail;
             }
@@ -229,9 +300,10 @@ fn segmented(input: &[u8], trace: &[Expected], output: &[u8], width: usize, empt
 fn main() {
     let path = std::env::args().nth(1).expect("vector file");
     let buf = std::fs::read(path).unwrap();
-    assert_eq!(&buf[..4], b"QXE4");
+    assert_eq!(&buf[..4], b"QXE5");
     let mut data = &buf[4..];
     assert_eq!(DEFAULT_MAX_NAMESPACE_BINDINGS, 128);
+    let refused = unsupported(&mut data);
     depth(&mut data);
     let escaped = escaping(&mut data);
     let invalid = errors(&mut data, 10, false) + errors(&mut data, 4, false) + errors(&mut data, 5, true);
@@ -258,7 +330,7 @@ fn main() {
         events += trace.len();
         attrs += trace.iter().map(|item| item.attrs.len()).sum::<usize>();
     }
-    assert_eq!(documents, 2905);
-    let total = documents + invalid + escaped + 1;
-    println!("vector_test: {total} passed, 0 failed ({documents} documents, {invalid} errors, {escaped} escaping pairs, 1 depth boundary, {events} events, {attrs} attributes, {schedules} chunk schedules, {splits} two-way splits)");
+    assert_eq!(documents, 2912);
+    let total = documents + invalid + escaped + refused + 1;
+    println!("vector_test: {total} passed, 0 failed ({documents} documents, {invalid} errors, {refused} profile exclusions, {escaped} escaping pairs, 1 depth boundary, {events} events, {attrs} attributes, {schedules} chunk schedules, {splits} two-way splits)");
 }

@@ -35,7 +35,9 @@ fn sample(out: &mut Vec<u8>, xml: &str) {
     let mut reader = NsReader::from_str(xml);
     let mut writer = Writer::new(Vec::new());
     loop {
+        let before = reader.buffer_position();
         let event = reader.read_event().unwrap();
+        let consumed = reader.buffer_position().checked_sub(before).unwrap();
         let tag = match &event {
             Event::Eof => 0,
             Event::Start(_) => 1,
@@ -50,6 +52,7 @@ fn sample(out: &mut Vec<u8>, xml: &str) {
             Event::DocType(_) => 10,
         };
         out.push(tag);
+        out.extend(u32::try_from(consumed).unwrap().to_le_bytes());
         field(out, event.as_bytes());
         let resolution = match &event {
             Event::Start(e) | Event::Empty(e) => reader.resolver().resolve_element(e.name()).0,
@@ -146,9 +149,37 @@ fn namespace_errors(out: &mut Vec<u8>) {
     }
 }
 
+// Explicit differences from the upstream lexer. No DTD contents are interpreted.
+fn unsupported(out: &mut Vec<u8>) {
+    let closed = [
+        "<!DOCTYPE r [<!ELEMENT r ANY>]><r/>",
+        "<!DOCTYPE r []><r/>",
+        "<!DOCTYPE r [<!ELEMENT r EMPTY><!ATTLIST r a CDATA #IMPLIED>]><r/>",
+    ];
+    for xml in closed {
+        let mut reader = NsReader::from_str(xml);
+        let Event::DocType(decl) = reader.read_event().unwrap() else { panic!() };
+        assert_eq!(decl.as_bytes(), &xml.as_bytes()[10..xml.len() - 5]);
+        assert_eq!(reader.buffer_position() as usize, xml.len() - 4);
+        assert!(matches!(reader.read_event(), Ok(Event::Empty(_))));
+        field(out, xml.as_bytes());
+    }
+    for xml in ["<!DOCTYPE r [", "<!DOCTYPE r [<!ELEMENT r ANY>", "<!DOCTYPE r []"] {
+        let mut reader = NsReader::from_str(xml);
+        assert!(reader.read_event().is_err());
+        field(out, xml.as_bytes());
+    }
+    let mut reader = NsReader::from_str("&;");
+    let Event::GeneralRef(body) = reader.read_event().unwrap() else { panic!() };
+    assert!(body.is_empty());
+    assert_eq!(reader.buffer_position(), 2);
+    field(out, b"&;");
+}
+
 fn main() {
-    let mut out = b"QXE4".to_vec();
+    let mut out = b"QXE5".to_vec();
     assert_eq!(DEFAULT_MAX_NAMESPACE_BINDINGS, 128);
+    unsupported(&mut out);
     depth(&mut out);
     escaped(&mut out);
     namespace_errors(&mut out);
@@ -174,6 +205,13 @@ fn main() {
         "<a></a>",
         "<a>π</a  >",
         "<p><![CDATA[]]><!----></p>",
+        "<?xml?>",
+        "<?xml-stylesheet?>",
+        "<?xml version='1.0' encoding='UTF-8' standalone='yes'?><r/>",
+        "<!DOCTYPE r SYSTEM 'urn:[quoted]'><r/>",
+        "<!DOCTYPE r SYSTEM \"id[1].dtd\"><r/>",
+        "text followed by &amp; and a final tail",
+        "<r>text&amp;more</r  >after",
         "<?xml version='1.0'?><a><?xml-stylesheet href='x'?></a>",
         "<!DOCTYPE a><a/>",
         "<!DOCTYPE\ta><a/>",

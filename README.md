@@ -65,6 +65,10 @@ loop {
 
 `Reader::read_event` returns `None` on an error and leaves the cursor and open tags unchanged. Stop on error. At EOF it returns the EOF event again.
 
+The declaration lexer follows the upstream classification of `<?xml?>` as DECL, even though that spelling has no version. `<?xml-stylesheet?>` remains a PI. The port requires a nonempty reference name and refuses `&;`. Upstream returns an empty GeneralRef for those two bytes.
+
+An unquoted `[` in a DOCTYPE marks an unsupported internal subset. The reader refuses the whole declaration before emitting any of its payload. Quoted brackets in a simple SYSTEM identifier are allowed. No DTD content is fetched or expanded.
+
 The reader strips the full run of XML whitespace between `<!DOCTYPE` and the name. It rejects a missing name when the declaration body is empty or all whitespace. The writer emits one space before the payload. This normalization and trimming whitespace on end tags can change the spelling of the original bytes.
 
 For streaming, call `ChunkReader::read_chunk(buffer, last)` and consume exactly the returned byte count. On NEED_MORE, keep all unconsumed bytes and append more input. Set last only when no further bytes will arrive. The final text run waits for a delimiter or the last input. The reader may defer errors until then. See [the split tests](tests/chunk_test/src/main.rs).
@@ -101,9 +105,9 @@ The `binding` and `value` fields have three meanings.
 | `UNBOUND` | Empty bytes for a name without a namespace or a non-element event |
 | `UNKNOWN` | The explicit prefix with no active binding |
 
-START resolves its name using both outer and local declarations. EMPTY uses local declarations without changing later scope. END resolves its name before popping the opening tag. Call `resolve_attribute(raw, key)` on the current START or EMPTY before the next read. Default declarations apply only to elements. An empty binding hides an outer binding. The built-in `xml` and `xmlns` prefixes have fixed URIs.
+START resolves its name using both outer and local declarations. EMPTY uses local declarations without changing later scope. END resolves its name before popping the opening tag. Call `resolve_attribute(raw, key)` on the current START or EMPTY before the next read. Use `resolve_attributes(raw)` to get all attribute resolutions in source order with one validation pass. Default declarations apply only to elements. An empty binding hides an outer binding. The built-in `xml` and `xmlns` prefixes have fixed URIs.
 
-The checked reader scans the entire attribute list and rejects malformed separators or quoting, raw less-than in values, duplicate lexical keys, malformed colon placement, and invalid reserved bindings. This is stricter than calling upstream `NsReader::read_event` alone. Upstream leaves some errors to its attribute iterator. XML character validity, full name grammar, entity syntax and uniqueness by expanded name remain caller responsibilities.
+The checked reader scans the entire attribute list and rejects malformed separators or quoting, raw less-than in values, duplicate lexical keys, malformed colon placement, invalid ASCII name syntax and invalid reserved bindings. Non-ASCII name bytes are assumed to belong to valid XML name characters. This is stricter than calling upstream `NsReader::read_event` alone. Upstream leaves some errors to its attribute iterator. XML character validity, full name grammar, entity syntax and uniqueness by expanded name remain caller responsibilities.
 
 Use the same retained-buffer convention as `ChunkReader`. The input window must fit the remaining byte budget. A complete event costs its consumed length. NEED_MORE costs the full window inspected, including previously submitted bytes. An empty window has zero cost. Enforce a separate call or time limit. Empty elements also require a free depth slot. The depth ceiling is 65,535 and `DEFAULT_MAX_NAMESPACE_BINDINGS` is 128.
 
@@ -129,7 +133,11 @@ The contracts define a byte-level profile. Conformance to the XML recommendation
 
 ## What is tested
 
-The [Rust oracle](tests/oracle/src/main.rs) pins quick-xml 0.43.0. It compares 2,905 documents and fragments including 21,128 events, 14,555 raw attributes, resolved namespaces and complete writer output. Other cases cover 19 namespace, attribute and DOCTYPE errors, 49 text and attribute escaping pairs, and the upstream depth boundary. The replay runs four schedules per document (11,620 schedules) and checks every two-way split for inputs up to 256 bytes (281,765 splits). The 641 [regression cases](tests/chunk_test/src/main.rs) cover failures, quotas, incomplete windows and draining.
+The [Rust oracle](tests/oracle/src/main.rs) pins quick-xml 0.43.0. It compares 2,912 documents and fragments including 21,152 events, 14,555 raw attributes, resolved namespaces and complete writer output. Each consumed length is compared with the change in upstream `buffer_position()`. Other cases cover 19 namespace, attribute and DOCTYPE errors, 49 text and attribute escaping pairs, the upstream depth boundary, and seven explicit profile exclusions. Three complete DTD subsets and the empty reference are accepted lexically upstream. Three truncated subsets fail upstream. This port refuses all seven. The replay runs four schedules per document (11,648 schedules) and checks every two-way split for inputs up to 256 bytes (281,995 splits). The 648 [regression cases](tests/chunk_test/src/main.rs) cover failures, quotas, incomplete windows and draining.
+
+## Measure namespace work
+
+After building, run `bazel-bin/bench/namespaces/namespaces` on Linux. The benchmark reports median wall time for five traversals at each plain nesting depth and compares repeated single-key resolution against batch resolution for increasingly wide tags. Ordinary nesting still incurs an ancestor scan on each resolution. A deep chain can take quadratic time. Batch resolution avoids repeating all duplicate checks for every key. Neither measurement bounds runtime on other inputs.
 
 ## Limits
 
